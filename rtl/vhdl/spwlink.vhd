@@ -1,4 +1,7 @@
 --
+--  Original author: Joris van Rantwijk
+--  Maintained by Leonardo Capossio - bard0 design - 2026
+--
 --  SpaceWire Exchange Level Controller.
 --
 --  This entity implements exchange level aspects of the SpaceWire protocol.
@@ -186,10 +189,10 @@ begin
 
             -- update TX credit
             if recvo.gotfct = '1' then
-                -- just received a FCT token
-                v.tx_credit := v.tx_credit + to_unsigned(8, v.tx_credit'length);
-                if r.tx_credit > 48 then
-                    -- received too many FCT tokens
+                -- Reject an FCT that would exceed the 56-credit limit.
+                if r.tx_credit <= 48 then
+                    v.tx_credit := r.tx_credit + to_unsigned(8, v.tx_credit'length);
+                elsif r.state = S_Run then
                     v.errcred   := '1';
                 end if;
             end if;
@@ -208,8 +211,8 @@ begin
             v.xmit_fct_in := bool_to_logic( (v.rx_credit <= 48) and
                                             (v.rx_credit + to_unsigned(8, v.rx_credit'length) <= unsigned(linki.rxroom)) );
 
-            -- update RX credit after receiving character
-            if recvo.rxchar = '1' then
+            -- The startup state machine handles unexpected N-Chars.
+            if (recvo.rxchar = '1') and (r.state = S_Run) then
                 -- just received a character
                 v.rx_credit := v.rx_credit - to_unsigned(1, v.rx_credit'length);
                 if r.rx_credit = 0 then
@@ -245,6 +248,7 @@ begin
         linko.errdisc   <= recvo.errdisc and bool_to_logic(r.state = S_Run);
         linko.errpar    <= recvo.errpar  and bool_to_logic(r.state = S_Run);
         linko.erresc    <= recvo.erresc  and bool_to_logic(r.state = S_Run);
+        -- Credit errors are qualified when detected, even if Run exits that cycle.
         linko.errcred   <= r.errcred;
         linko.txack     <= xmito.txack;
         linko.tick_out  <= recvo.tick_out and bool_to_logic(r.state = S_Run);
@@ -279,6 +283,16 @@ begin
     process (clk) is
     begin
         if rising_edge(clk) then
+            -- synthesis translate_off
+            if (rst = '0') and (r.state = S_Run) and
+               (recvo.gotfct = '1') and (r.tx_credit > 48) then
+                -- Only a simultaneous transmit acknowledgment can consume credit.
+                assert ((xmito.txack = '0') and (rin.tx_credit = r.tx_credit)) or
+                       ((xmito.txack = '1') and (rin.tx_credit = r.tx_credit - 1))
+                    report "Excess FCT changed the transmit credit"
+                    severity failure;
+            end if;
+            -- synthesis translate_on
             r <= rin;
         end if;
     end process;

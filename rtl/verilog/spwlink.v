@@ -181,8 +181,10 @@ module spwlink #(
             v_rx_credit = 6'd0;
         end else begin
             if (recvo_gotfct) begin
-                v_tx_credit = v_tx_credit + 6'd8;
-                if (tx_credit > 6'd48) begin
+                // Reject an FCT that would exceed the 56-credit limit.
+                if (tx_credit <= 6'd48) begin
+                    v_tx_credit = tx_credit + 6'd8;
+                end else if (state == S_RUN) begin
                     v_errcred = 1'b1;
                 end
             end
@@ -198,7 +200,8 @@ module spwlink #(
             v_xmit_fct_in = (v_rx_credit <= 6'd48) &&
                              ((v_rx_credit + 6'd8) <= linki_rxroom);
 
-            if (recvo_rxchar) begin
+            // The startup state machine handles unexpected N-Chars.
+            if (recvo_rxchar && (state == S_RUN)) begin
                 v_rx_credit = v_rx_credit - 6'd1;
                 if (rx_credit == 6'd0) begin
                     v_errcred = 1'b1;
@@ -234,6 +237,7 @@ module spwlink #(
         linko_errdisc    = recvo_errdisc && (state == S_RUN);
         linko_errpar     = recvo_errpar  && (state == S_RUN);
         linko_erresc     = recvo_erresc  && (state == S_RUN);
+        // Credit errors are qualified when detected, even if Run exits that cycle.
         linko_errcred    = errcred;
         linko_txack      = xmito_txack;
         linko_tick_out   = recvo_tick_out && (state == S_RUN);
