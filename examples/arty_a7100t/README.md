@@ -49,6 +49,12 @@ bridge (USER4) for register/data access, two ELAs (USER1) capturing the
 SpaceWire D/S lines and the received N-Char byte, and two EIOs (USER1) mirroring
 link/self-check status.
 
+The Verilog and VHDL examples derive the core timing from the 100 MHz system
+clock and use a 100 MHz transmit clock in the fast build. The Verilog
+simulation regression drives the board top at 100 MHz with a 10 Mbit/s
+external peer and checks that the link stays in Run after 170 ns and 700 ns
+D/S gaps.
+
 ## Status LEDs
 
 | LED | Meaning |

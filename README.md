@@ -196,6 +196,8 @@ The [independent SpaceWire Light verification suite](https://github.com/Talha-Dm
 
 The same CI job checks the generic receiver across five D/S phases at 20 MHz in both HDLs. The link must stay in Run when D/S transitions resume after a 700 ns or 725 ns gap. During sustained silence, the receiver must raise `errdisc` between 727 and 1,000 ns after the last physical D/S transition.
 
+The Arty regression drives the Verilog board top at 100 MHz and checks that the link stays in Run through 170 ns and 700 ns D/S gaps from a 10 Mbit/s peer.
+
 Run the same pinned suite locally after installing the regression dependencies:
 
     git clone https://github.com/Talha-Dmr/spacewire-light-verification.git build/talha_spw_verification

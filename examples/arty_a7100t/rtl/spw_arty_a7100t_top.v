@@ -54,6 +54,7 @@ module spw_arty_a7100t_top #(
     // Generic build: rxclk = txclk = clk (single 100 MHz domain).
     // Fast build: MMCM derives rxclk (150 MHz) and txclk (100 MHz) in their own
     // domains, so the SpaceWire CDCs are real crossings on hardware.
+    localparam integer BOARD_CLOCK_HZ = 100_000_000;
     wire clk_sys = clk;
     wire rxclk, txclk, mmcm_locked;
 
@@ -148,9 +149,10 @@ module spw_arty_a7100t_top #(
     // ====================================================================
     // SpaceWire core. Generic build: single 100 MHz domain. Fast build:
     // rxclk/txclk in their own MMCM domains (real CDCs).
-    // Default RESET_TIME/DISCONNECT_TIME/DEFAULT_DIVCNT already target 100 MHz.
     // ====================================================================
     spw_axi_top #(
+        .SYS_CLOCK_HZ(BOARD_CLOCK_HZ),
+        .TX_CLOCK_HZ(BOARD_CLOCK_HZ),  // Also the fast TX MMCM output rate.
         .RXIMPL(RXIMPL),
         .TXIMPL(TXIMPL),
         .RXCHUNK(RXCHUNK),

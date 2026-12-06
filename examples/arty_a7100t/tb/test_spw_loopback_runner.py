@@ -30,9 +30,16 @@ RTL = [
     "rtl/verilog/spw_axi_lite_regs.v",
     "rtl/verilog/spw_axi_top.v",
     "examples/arty_a7100t/rtl/spw_loopback_axi.v",
-    "examples/arty_a7100t/tb/spw_loopback_sim_top.v",
 ]
 
+FCAPZ = ROOT / "examples" / "arty_a7100t" / "fpgacapZero"
+FCAPZ_XILINX7_RTL = (
+    "reset_sync", "dpram", "trig_compare", "fcapz_ela", "fcapz_core_manager",
+    "fcapz_debug_multi_core", "fcapz_hub_reset", "fcapz_debug_multi",
+    "fcapz_debug_multi_xilinx7", "jtag_reg_iface", "jtag_pipe_iface",
+    "jtag_burst_read", "jtag_tap/jtag_tap_xilinx7", "fcapz_async_fifo",
+    "fcapz_ejtagaxi", "fcapz_ejtagaxi_xilinx7", "fcapz_eio",
+)
 
 VHDL_RTL = [
     "rtl/vhdl/spwpkg.vhd",
@@ -59,9 +66,28 @@ def test_spw_arty_loopback_verilog():
     run_icarus(
         top="spw_loopback_sim_top",
         test_module="spw_loopback_cocotb",
-        verilog_sources=[ROOT / p for p in RTL],
+        verilog_sources=[*(ROOT / p for p in RTL), test_dir / "spw_loopback_sim_top.v"],
         test_dir=test_dir,
         build_dir=ROOT / "build" / "cocotb" / "spw_arty_loopback_verilog",
+    )
+
+
+def test_spw_arty_disconnect_gap_verilog():
+    test_dir = Path(__file__).resolve().parent
+    run_icarus(
+        top="spw_arty_a7100t_top",
+        test_module="spw_arty_disconnect_cocotb",
+        verilog_sources=[
+            *(ROOT / p for p in RTL),
+            test_dir.parent / "rtl" / "spw_arty_a7100t_top.v",
+            *(FCAPZ / "rtl" / f"{name}.v" for name in FCAPZ_XILINX7_RTL),
+            FCAPZ / "sim" / "bscane2_stub.v",
+            FCAPZ / "sim" / "xpm_fifo_async_stub.v",
+        ],
+        include_dirs=(FCAPZ / "rtl",),
+        parameters={"LOOPBACK_INTERNAL": 0},
+        test_dir=test_dir,
+        build_dir=ROOT / "build" / "cocotb" / "spw_arty_disconnect_verilog",
     )
 
 
