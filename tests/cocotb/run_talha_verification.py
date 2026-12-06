@@ -16,13 +16,15 @@ STREAM_MODULES = (
 )
 TIMING_TESTS = {"test_02_link_init_timing", "test_06b_disconnect_timeout_ecss_window"}
 FULL_SUITE_COUNT = 17
+DISCONNECT_MODULE = "tests.cocotb.spwstream_disconnect_timing_cocotb"
+DISCONNECT_SUITE_COUNT = 15
 
 
 def run_suite(hdl: str, clock_khz: int, tb: Path) -> None:
     full_suite = clock_khz == 20_000
     build_dir = ROOT / "build" / "talha_regression" / f"{hdl}_{clock_khz}"
     options = {
-        "test_module": "test_spwstream",
+        "test_module": f"test_spwstream,{DISCONNECT_MODULE}" if full_suite else "test_spwstream",
         "test_dir": tb,
         "build_dir": build_dir,
         "extra_env": {"SYSFREQ_KHZ": str(clock_khz), "RXFIFO_BITS": "6", "TXFIFO_BITS": "6"},
@@ -55,16 +57,21 @@ def run_suite(hdl: str, clock_khz: int, tb: Path) -> None:
         )
 
     cases = ET.parse(build_dir / "results.xml").findall(".//testcase")
-    passed = [case.get("name") for case in cases if len(case) == 0]
-    valid = (
-        len(cases) == len(passed) == FULL_SUITE_COUNT
-        if full_suite
-        else set(passed) == TIMING_TESTS
-    )
-    if not valid:
-        expected = f"all {FULL_SUITE_COUNT} tests" if full_suite else ", ".join(sorted(TIMING_TESTS))
-        raise RuntimeError(f"{hdl} at {clock_khz} kHz: expected {expected} to pass, got {passed}")
-    print(f"{hdl} at {clock_khz / 1000:g} MHz: {len(passed)} passed", flush=True)
+    passed = [case for case in cases if len(case) == 0]
+    upstream = {case.get("name") for case in passed if case.get("classname") == "test_spwstream"}
+    context = f"{hdl} at {clock_khz / 1000:g} MHz"
+    if full_suite:
+        disconnect_count = sum(case.get("classname") == DISCONNECT_MODULE for case in passed)
+        if len(upstream) != FULL_SUITE_COUNT or disconnect_count != DISCONNECT_SUITE_COUNT:
+            raise RuntimeError(
+                f"{context}: expected {FULL_SUITE_COUNT} upstream and {DISCONNECT_SUITE_COUNT} "
+                f"disconnect tests to pass, got {len(upstream)} and {disconnect_count}"
+            )
+        print(f"{context}: {len(upstream)} Talha and {disconnect_count} disconnect tests passed", flush=True)
+    else:
+        if upstream != TIMING_TESTS:
+            raise RuntimeError(f"{context}: expected {sorted(TIMING_TESTS)} to pass, got {sorted(upstream)}")
+        print(f"{context}: {len(upstream)} Talha timing tests passed", flush=True)
 
 
 def main() -> None:

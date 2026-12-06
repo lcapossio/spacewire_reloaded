@@ -80,11 +80,18 @@ module spwstream #(
     localparam integer RESET_TIME_DERIVED = (SYS_CLOCK_HZ + 78125) / 156250;
     localparam integer DISCONNECT_TIME_QUOT = SYS_CLOCK_HZ / 20000000;
     localparam integer DISCONNECT_TIME_REM = SYS_CLOCK_HZ % 20000000;
-    // Allow four generic RX clocks for D/S synchronization, activity detection and timer reload.
-    localparam integer GENERIC_RX_DISCONNECT_DELAY = (RXIMPL == 0) ? 4 : 0;
+    localparam integer DISCONNECT_TIME_NOMINAL =
+        (DISCONNECT_TIME_QUOT * 17) + ((DISCONNECT_TIME_REM * 17 + 10000000) / 20000000);
+    // Budget four pipeline clocks without expiring between activity pulses less than 727 ns apart.
+    localparam integer GENERIC_RX_DISCONNECT_COMPENSATED = DISCONNECT_TIME_NOMINAL - 4;
+    localparam [63:0] GENERIC_RX_DISCONNECT_MIN_WIDE =
+        (64'd727 * SYS_CLOCK_HZ + 64'd999999999) / 64'd1000000000;
+    localparam integer GENERIC_RX_DISCONNECT_MIN = GENERIC_RX_DISCONNECT_MIN_WIDE[31:0];
+    localparam integer GENERIC_RX_DISCONNECT_TIME =
+        (GENERIC_RX_DISCONNECT_COMPENSATED < GENERIC_RX_DISCONNECT_MIN) ?
+        GENERIC_RX_DISCONNECT_MIN : GENERIC_RX_DISCONNECT_COMPENSATED;
     localparam integer DISCONNECT_TIME_DERIVED =
-        (DISCONNECT_TIME_QUOT * 17) + ((DISCONNECT_TIME_REM * 17 + 10000000) / 20000000)
-        - GENERIC_RX_DISCONNECT_DELAY;
+        (RXIMPL == 0) ? GENERIC_RX_DISCONNECT_TIME : DISCONNECT_TIME_NOMINAL;
     localparam [10:0] RESET_TIME_COUNT = (RESET_TIME != 0) ? RESET_TIME : RESET_TIME_DERIVED[10:0];
     localparam [7:0] DISCONNECT_TIME_COUNT =
         (DISCONNECT_TIME != 0) ? DISCONNECT_TIME : DISCONNECT_TIME_DERIVED[7:0];
