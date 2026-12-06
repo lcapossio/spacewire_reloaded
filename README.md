@@ -192,6 +192,14 @@ The second layer is the `cocotbext-axi` fork's built-in handshake checker (`chec
 
 Conformance is checked directly against the transmitted character stream. A cocotb SpaceWire monitor decodes the DUT's `spw_do`/`spw_so` output (a port of the `spwrecv` bit decoder) and the external-line suite asserts: the core emits at least one NULL before any FCT and at least one FCT before reaching Run, and no N-Char/Time-Code before that first FCT (the Rev.1 "Sent NULL"/"Sent FCT" gating); the transmit character priority (a requested Time-Code preempts queued data — Time-Code > N-Char); flow control grants exactly eight N-Chars per received FCT, and EOP/EEP consume credit like data (an undrained EOP burst raises `errcred`); and that random line noise never carries the link to Run — the FSM advances only on decoded NULL/FCT characters (auto-start uses `gotNULL`; raw bit activity, `gotBit`, only feeds the disconnect timer, never the Run transition).
 
+The [independent SpaceWire Light verification suite](https://github.com/Talha-Dmr/spacewire-light-verification) by Talha Demir also runs in CI against Reloaded's generic receive and transmit paths. All 17 upstream tests must pass with a 20 MHz system clock, a 10 Mbit/s peer and 64-entry FIFOs in each HDL. The link-start and disconnect timing tests also run at 40 and 100 MHz. The generic receive path budgets four system-clock cycles for D/S activity detection and timer reload. The upstream discard test characterizes the packet tail sent when a link-disable pulse cancels a pending discard.
+
+Run the same pinned suite locally after installing the regression dependencies:
+
+    git clone https://github.com/Talha-Dmr/spacewire-light-verification.git build/talha_spw_verification
+    git -C build/talha_spw_verification checkout --detach eb00dd6ff0b5e63603640f1a4374e383599c082a
+    python -m tests.cocotb.run_talha_verification build/talha_spw_verification
+
 ### Coverage
 
 Functional coverage is measured explicitly: `axi_top_external_line_functional_coverage` drives one comprehensive scenario and records a cover-point set — link bring-up reaching `started`/`connecting`/`running`, recovery after an error, all four link errors (`errdisc`/`errpar`/`erresc`/`errcred`), received data character, EOP, EEP, and TimeCode — then prints a coverage report (`covered 12/12 cover-points`) and fails if any point is missed, in both Verilog and VHDL. This is cover-point (functional) coverage, which the Icarus/GHDL flow supports.
