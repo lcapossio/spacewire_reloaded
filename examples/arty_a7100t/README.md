@@ -88,7 +88,7 @@ All four lit = link up and loopback self-check passed. `btn[0]` resets the desig
 | `0x00` | `EXAMPLE_ID` | RO | ASCII `SPWL` |
 | `0x04` | `EXAMPLE_VER` | RO | `0x000101xx`: example version 1.1 in `[31:8]`; the low byte is an ASCII HDL fingerprint: `V` (0x56) = Verilog build, `H` (0x48) = VHDL build |
 | `0x08` | `SCRATCH` | RW | host R/W sanity word |
-| `0x0C` | `CTRL` | RW | `[0]` selftest_en (reset 1), `[1]` selftest_start, `[2]` soft_reset, `[3]` selftest_loop (continuous free-running self-check) |
+| `0x0C` | `CTRL` | RW | `[0]` selftest_en (reset 1), `[1]` selftest_start, `[2]` soft_reset (re-runs bring-up; it takes effect at the next idle point between STATUS polls, so it never abandons an AXI-Lite transfer in flight), `[3]` selftest_loop (continuous free-running self-check) |
 | `0x10` | `STATUS` | RO | `[0]` link_running `[1]` busy `[2]` done `[3]` pass `[4]` tx_ready `[5]` rx_valid `[6]` bringup_done `[11:8]` spw errors |
 | `0x14` | `SPW_COREID` | RO | SpaceWire `CORE_ID` read back over AXI-Lite (`SPWR`) |
 | `0x18` | `SPW_STATUS` | RO | last raw SpaceWire `STATUS` word |
@@ -146,7 +146,17 @@ while a loop run is active, soft reset mid-run, error injection + recovery
 (with a clean self-check after each recovery), TimeCode loopback, EEP
 round-trip, and fault-under-load recovery (10 tests). A monitor runs alongside
 every test and fails it if the engine ever retracts or changes a TX AXI-Stream
-beat before the core accepts it:
+beat before the core accepts it.
+
+A second set (`tb/spw_loopback_stall_cocotb.py`, 2 tests, run with the core
+as-is and again through `tb/axil_stall_shim`, which delays every AXI-Lite
+handshake by 3 to 4 cycles) checks the engine as an AXI-Lite master. A monitor
+on its bus fails the test if a request is withdrawn or changed before it is
+accepted, or a new one is raised while the previous one still waits for its
+response. The tests run bring-up, the self-check and time-codes through the
+slow slave, then request a soft reset at every clock offset across bring-up and
+across the STATUS poll loop (97 soft resets). Each restart must begin from an
+idle bus and read `CORE_ID` and `VERSION` exactly once:
 
 ```sh
 python -m pytest examples/arty_a7100t/tb/test_spw_loopback_runner.py            # Verilog (Icarus)
@@ -274,9 +284,9 @@ with fpgacapZero main (`3f26e61`), and on 2026-11-08 with fpgacapZero main
 `ela_capture_demo.py` were run on each build: 28/28 PASS. The packet counts
 below are from the earlier runs. On 2026-12-13 the builds listed under
 [FPGA resource usage and timing](#fpga-resource-usage-and-timing) passed the
-same seven checks each (28/28). Their basic check also read the core
-`VERSION` back over AXI-Lite (register `0x3C`): `0x00010001` (1.0.1) on all
-four. In their `--stress 60` runs, generic Verilog and VHDL looped back
+same seven checks each (28/28). In their basic check, the engine read the
+core `VERSION` (core offset `0x04`) over AXI-Lite during bring-up, and the host
+read it from engine offset `0x3C`: `0x00010001` (1.0.1) on all four. In their `--stress 60` runs, generic Verilog and VHDL looped back
 3,514,978 and 3,504,056 packets (about 59.7M chars), and fast Verilog and VHDL
 35,402,358 and 35,015,607 packets (about 600M chars), all with ERR=0.
 

@@ -57,8 +57,13 @@ VHDL_RTL = [
     "rtl/vhdl/spw_axi_lite_regs.vhd",
     "rtl/vhdl/spw_axi_top.vhd",
     "examples/arty_a7100t/rtl/spw_loopback_axi.vhd",
+    "examples/arty_a7100t/tb/axil_stall_shim.vhd",
     "examples/arty_a7100t/tb/spw_loopback_sim_top.vhd",
 ]
+
+# AXI-Lite handshake stalls for the engine bus regression: 0 is the bundled
+# slave as-is, 3 a slow slave that delays every handshake.
+STALL_CYCLES = (0, 3)
 
 
 def test_spw_arty_loopback_verilog():
@@ -66,9 +71,24 @@ def test_spw_arty_loopback_verilog():
     run_icarus(
         top="spw_loopback_sim_top",
         test_module="spw_loopback_cocotb",
-        verilog_sources=[*(ROOT / p for p in RTL), test_dir / "spw_loopback_sim_top.v"],
+        verilog_sources=[*(ROOT / p for p in RTL), test_dir / "axil_stall_shim.v",
+                         test_dir / "spw_loopback_sim_top.v"],
         test_dir=test_dir,
         build_dir=ROOT / "build" / "cocotb" / "spw_arty_loopback_verilog",
+    )
+
+
+@pytest.mark.parametrize("stall", STALL_CYCLES)
+def test_spw_arty_loopback_stall_verilog(stall):
+    test_dir = Path(__file__).resolve().parent
+    run_icarus(
+        top="spw_loopback_sim_top",
+        test_module="spw_loopback_stall_cocotb",
+        verilog_sources=[*(ROOT / p for p in RTL), test_dir / "axil_stall_shim.v",
+                         test_dir / "spw_loopback_sim_top.v"],
+        parameters={"STALL": stall},
+        test_dir=test_dir,
+        build_dir=ROOT / "build" / "cocotb" / f"spw_arty_loopback_stall{stall}_verilog",
     )
 
 
@@ -103,4 +123,21 @@ def test_spw_arty_loopback_vhdl():
         vhdl_sources=[ROOT / p for p in VHDL_RTL],
         test_dir=test_dir,
         build_dir=ROOT / "build" / "cocotb" / "spw_arty_loopback_vhdl",
+    )
+
+
+@pytest.mark.skipif(
+    os.environ.get("SPW_RUN_VHDL_COCOTB") != "1",
+    reason="VHDL cocotb tests are enabled by build.py test --hdl vhdl/all",
+)
+@pytest.mark.parametrize("stall", STALL_CYCLES)
+def test_spw_arty_loopback_stall_vhdl(stall):
+    test_dir = Path(__file__).resolve().parent
+    run_ghdl(
+        top="spw_loopback_sim_top",
+        test_module="spw_loopback_stall_cocotb",
+        vhdl_sources=[ROOT / p for p in VHDL_RTL],
+        generics={"STALL": stall},
+        test_dir=test_dir,
+        build_dir=ROOT / "build" / "cocotb" / f"spw_arty_loopback_stall{stall}_vhdl",
     )

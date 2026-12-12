@@ -55,6 +55,8 @@
  * spw error bits are visible in STATUS[11:8] and SPW_STATUS[11:8] (sticky). A
  * CTRL[2] soft_reset re-runs bring-up, which first W1C-clears the sticky errors
  * and restarts the link, so after removing an injected error the link recovers.
+ * The restart waits for the next idle point between STATUS polls, so it never
+ * abandons an AXI-Lite transaction in flight.
  *
  * The fabric self-check sends SELFTEST_PKTS back-to-back packets, each
  * SELFTEST_LEN PRBS bytes (shared 8-bit LFSR, seed 0xFF) followed by EOP, with
@@ -80,7 +82,7 @@
 
 module spw_loopback_axi #(
     parameter [31:0] EXAMPLE_ID  = 32'h5350574C, // "SPWL"
-    parameter [31:0] EXAMPLE_VER = 32'h00010100,
+    parameter [31:0] EXAMPLE_VER = 32'h00010156, // low byte 'V' = Verilog
     parameter [7:0]  LINK_TXDIVCNT = 8'd9,       // ~ sysfreq/(divcnt+1) run rate
     parameter [7:0]  SELFTEST_LEN  = 8'd16,      // PRBS data bytes per packet
     parameter [7:0]  SELFTEST_PKTS = 8'd4        // back-to-back packets per run
@@ -191,6 +193,8 @@ module spw_loopback_axi #(
 
     reg        selftest_start_pulse;
     reg        soft_reset_pulse;
+    reg        soft_reset_pending;  // soft reset waiting for an AXI-Lite idle point
+    wire       soft_reset_go;       // the cycle bring-up actually restarts
 
     assign m_axil_wstrb   = 4'hF;
     assign link_running   = spw_status_r[2];
@@ -254,6 +258,8 @@ module spw_loopback_axi #(
         M_TCRX_R    = 5'd17,    // read spw TIMECODE_RX, mirror into spw_tc_rx_r
         M_VER_R     = 5'd18;    // read spw VERSION into spw_version_r
     reg [4:0] mstate;
+    assign soft_reset_go = (soft_reset_pulse || soft_reset_pending) &&
+                           (mstate == M_STAT_AR);
     reg       errclr_pending;   // clear sticky spw errors once after link is up
 
     always @(posedge clk) begin
@@ -274,6 +280,7 @@ module spw_loopback_axi #(
             errclr_pending <= 1'b0;
             spw_tc_rx_r    <= 32'd0;
             tc_send_pending<= 1'b0;
+            soft_reset_pending <= 1'b0;
         end else begin
             case (mstate)
                 M_RST: begin
@@ -355,8 +362,12 @@ module spw_loopback_axi #(
                     end
                 end
                 M_ID_AR: begin
-                    if (m_axil_arready) m_axil_arvalid <= 1'b0;
-                    mstate <= M_ID_R;
+                    // advance only on the address handshake, so a late ARREADY
+                    // cannot leave ARVALID high and issue the read twice
+                    if (m_axil_arready) begin
+                        m_axil_arvalid <= 1'b0;
+                        mstate         <= M_ID_R;
+                    end
                 end
                 M_ID_R: begin
                     if (m_axil_rvalid) begin
@@ -458,11 +469,19 @@ module spw_loopback_axi #(
             // Latch a host time-code send request (pulse from the W FSM). After
             // the case so a request arriving as one is consumed isn't lost.
             if (tc_send_push) tc_send_pending <= 1'b1;
-            // soft_reset must override the case's mstate assignment, so place
-            // it after the case (last non-blocking write wins).
-            if (soft_reset_pulse) begin
-                mstate         <= M_RST;
-                bringup_done_r <= 1'b0;
+            // soft_reset waits for M_STAT_AR, where no AXI-Lite transaction is
+            // outstanding, so it never abandons an accepted address or an
+            // unconsumed response. It must override the case's assignments
+            // (M_STAT_AR launches the STATUS read), so it comes after the case
+            // (last non-blocking write wins).
+            if (soft_reset_go) begin
+                soft_reset_pending <= 1'b0;
+                mstate             <= M_RST;
+                bringup_done_r     <= 1'b0;
+                m_axil_arvalid     <= 1'b0;
+                m_axil_rready      <= 1'b0;
+            end else if (soft_reset_pulse) begin
+                soft_reset_pending <= 1'b1;
             end
         end
     end
@@ -657,9 +676,10 @@ module spw_loopback_axi #(
                 // START and soft reset abort the current run: the checker stops
                 // at once (stale characters must never reach a reseeded PRBS)
                 // and the next run starts from T_IDLE with a fresh flush.
-                // Soft reset keeps selftest_done_r, so an unfinished run is
+                // Soft reset (applied with the bring-up restart, soft_reset_go)
+                // keeps selftest_done_r, so an unfinished run is
                 // re-run after bring-up and a finished one-shot stays done.
-                if (selftest_start_pulse || soft_reset_pulse) begin
+                if (selftest_start_pulse || soft_reset_go) begin
                     tstate          <= T_IDLE;
                     check_active    <= 1'b0;
                 end

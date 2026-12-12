@@ -13,6 +13,9 @@ use ieee.std_logic_1164.all;
 use work.spwpkg.all;
 
 entity spw_loopback_sim_top is
+    generic (
+        STALL: natural := 0   -- AXI-Lite handshake stall cycles (tb/axil_stall_shim.vhd)
+    );
     port (
         clk: in std_logic;
         rst: in std_logic;
@@ -56,6 +59,13 @@ architecture rtl of spw_loopback_sim_top is
     signal cs_bresp, cs_rresp:   std_logic_vector(1 downto 0);
     signal cs_awvalid, cs_awready, cs_wvalid, cs_wready: std_logic;
     signal cs_bvalid, cs_bready, cs_arvalid, cs_arready, cs_rvalid, cs_rready: std_logic;
+    -- core side of the stall shim (cs_* is the engine side)
+    signal ss_awaddr, ss_araddr: std_logic_vector(7 downto 0);
+    signal ss_wdata, ss_rdata:   std_logic_vector(31 downto 0);
+    signal ss_wstrb:             std_logic_vector(3 downto 0);
+    signal ss_bresp, ss_rresp:   std_logic_vector(1 downto 0);
+    signal ss_awvalid, ss_awready, ss_wvalid, ss_wready: std_logic;
+    signal ss_bvalid, ss_bready, ss_arvalid, ss_arready, ss_rvalid, ss_rready: std_logic;
 
     signal tx_tdata, rx_tdata: std_logic_vector(7 downto 0);
     signal tx_tvalid, tx_tready, tx_tlast: std_logic;
@@ -82,17 +92,32 @@ begin
             VERSION         => x"00010001")
         port map (
             clk => clk, rxclk => clk, txclk => clk, rst => rst,
-            s_axi_awaddr => cs_awaddr, s_axi_awvalid => cs_awvalid, s_axi_awready => cs_awready,
-            s_axi_wdata => cs_wdata, s_axi_wstrb => cs_wstrb, s_axi_wvalid => cs_wvalid, s_axi_wready => cs_wready,
-            s_axi_bresp => cs_bresp, s_axi_bvalid => cs_bvalid, s_axi_bready => cs_bready,
-            s_axi_araddr => cs_araddr, s_axi_arvalid => cs_arvalid, s_axi_arready => cs_arready,
-            s_axi_rdata => cs_rdata, s_axi_rresp => cs_rresp, s_axi_rvalid => cs_rvalid, s_axi_rready => cs_rready,
+            s_axi_awaddr => ss_awaddr, s_axi_awvalid => ss_awvalid, s_axi_awready => ss_awready,
+            s_axi_wdata => ss_wdata, s_axi_wstrb => ss_wstrb, s_axi_wvalid => ss_wvalid, s_axi_wready => ss_wready,
+            s_axi_bresp => ss_bresp, s_axi_bvalid => ss_bvalid, s_axi_bready => ss_bready,
+            s_axi_araddr => ss_araddr, s_axi_arvalid => ss_arvalid, s_axi_arready => ss_arready,
+            s_axi_rdata => ss_rdata, s_axi_rresp => ss_rresp, s_axi_rvalid => ss_rvalid, s_axi_rready => ss_rready,
             s_axis_tdata => tx_tdata, s_axis_tvalid => tx_tvalid, s_axis_tready => tx_tready,
             s_axis_tlast => tx_tlast, s_axis_tuser => tx_tuser,
             m_axis_tdata => rx_tdata, m_axis_tvalid => rx_tvalid, m_axis_tready => rx_tready,
             m_axis_tlast => rx_tlast, m_axis_tuser => rx_tuser,
             irq => spw_irq,
             spw_di => spw_di, spw_si => spw_si, spw_do => spw_do, spw_so => spw_so);
+
+    u_stall: entity work.axil_stall_shim
+        generic map (STALL => STALL)
+        port map (
+            clk => clk, rst => rst,
+            m_awaddr => cs_awaddr, m_awvalid => cs_awvalid, m_awready => cs_awready,
+            m_wdata => cs_wdata, m_wstrb => cs_wstrb, m_wvalid => cs_wvalid, m_wready => cs_wready,
+            m_bresp => cs_bresp, m_bvalid => cs_bvalid, m_bready => cs_bready,
+            m_araddr => cs_araddr, m_arvalid => cs_arvalid, m_arready => cs_arready,
+            m_rdata => cs_rdata, m_rresp => cs_rresp, m_rvalid => cs_rvalid, m_rready => cs_rready,
+            s_awaddr => ss_awaddr, s_awvalid => ss_awvalid, s_awready => ss_awready,
+            s_wdata => ss_wdata, s_wstrb => ss_wstrb, s_wvalid => ss_wvalid, s_wready => ss_wready,
+            s_bresp => ss_bresp, s_bvalid => ss_bvalid, s_bready => ss_bready,
+            s_araddr => ss_araddr, s_arvalid => ss_arvalid, s_arready => ss_arready,
+            s_rdata => ss_rdata, s_rresp => ss_rresp, s_rvalid => ss_rvalid, s_rready => ss_rready);
 
     u_engine: entity work.spw_loopback_axi
         generic map (

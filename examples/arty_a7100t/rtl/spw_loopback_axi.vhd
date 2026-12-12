@@ -15,7 +15,7 @@ use ieee.numeric_std.all;
 entity spw_loopback_axi is
     generic (
         EXAMPLE_ID:    std_logic_vector(31 downto 0) := x"5350574C"; -- "SPWL"
-        EXAMPLE_VER:   std_logic_vector(31 downto 0) := x"00010100";
+        EXAMPLE_VER:   std_logic_vector(31 downto 0) := x"00010148"; -- low byte 'H' = VHDL
         LINK_TXDIVCNT: std_logic_vector(7 downto 0)  := x"09";
         SELFTEST_LEN:  integer := 16;
         SELFTEST_PKTS: integer := 4
@@ -147,6 +147,8 @@ architecture rtl of spw_loopback_axi is
     signal errinj_r: std_logic_vector(1 downto 0);  -- [0]=freeze [1]=invert D
     signal selftest_start_pulse: std_logic;
     signal soft_reset_pulse: std_logic;
+    signal soft_reset_pending: std_logic;  -- soft reset waiting for an AXI-Lite idle point
+    signal soft_reset_go: std_logic;       -- the cycle bring-up actually restarts
     signal txcount_r:  unsigned(31 downto 0);
     signal rxcount_r:  unsigned(31 downto 0);
     signal errcount_r: unsigned(31 downto 0);
@@ -280,6 +282,9 @@ architecture rtl of spw_loopback_axi is
 
 begin
 
+    soft_reset_go <= '1' when (soft_reset_pulse = '1' or soft_reset_pending = '1')
+                              and mstate = M_STAT_AR else '0';
+
     -- output assignments
     s_axi_awready <= awready_s;
     s_axi_wready  <= wready_s;
@@ -335,6 +340,7 @@ begin
                 errclr_pending <= '0';
                 spw_tc_rx_r <= (others => '0');
                 tc_send_pending <= '0';
+                soft_reset_pending <= '0';
             else
                 case mstate is
                     when M_RST =>
@@ -407,8 +413,12 @@ begin
                             mstate    <= M_ID_AR;
                         end if;
                     when M_ID_AR =>
-                        if m_axil_arready = '1' then arvalid_m <= '0'; end if;
-                        mstate <= M_ID_R;
+                        -- advance only on the address handshake, so a late
+                        -- ARREADY cannot leave ARVALID high and read twice
+                        if m_axil_arready = '1' then
+                            arvalid_m <= '0';
+                            mstate    <= M_ID_R;
+                        end if;
                     when M_ID_R =>
                         if m_axil_rvalid = '1' then
                             spw_coreid_r <= m_axil_rdata;
@@ -504,11 +514,19 @@ begin
                 if tc_send_push = '1' then
                     tc_send_pending <= '1';
                 end if;
-                -- soft_reset must override the case's mstate assignment, so it
-                -- comes after the case (last signal assignment wins).
-                if soft_reset_pulse = '1' then
+                -- soft_reset waits for M_STAT_AR, where no AXI-Lite transaction
+                -- is outstanding, so it never abandons an accepted address or
+                -- an unconsumed response. It must override the case's
+                -- assignments (M_STAT_AR launches the STATUS read), so it comes
+                -- after the case (last signal assignment wins).
+                if soft_reset_go = '1' then
+                    soft_reset_pending <= '0';
                     mstate <= M_RST;
                     bringup_done_r <= '0';
+                    arvalid_m <= '0';
+                    rready_m <= '0';
+                elsif soft_reset_pulse = '1' then
+                    soft_reset_pending <= '1';
                 end if;
             end if;
         end if;
@@ -652,10 +670,11 @@ begin
                     -- START and soft reset abort the current run: the checker
                     -- stops at once (stale characters must never reach a
                     -- reseeded PRBS) and the next run starts from T_IDLE with a
-                    -- fresh flush. Soft reset keeps selftest_done_r, so an
+                    -- fresh flush. Soft reset (applied with the bring-up
+                    -- restart, soft_reset_go) keeps selftest_done_r, so an
                     -- unfinished run is re-run after bring-up and a finished
                     -- one-shot stays done.
-                    if (selftest_start_pulse = '1') or (soft_reset_pulse = '1') then
+                    if (selftest_start_pulse = '1') or (soft_reset_go = '1') then
                         tstate <= T_IDLE;
                         check_active <= '0';
                     end if;
