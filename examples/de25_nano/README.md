@@ -18,8 +18,8 @@ wrappers (see [Vendor-specific parts](#vendor-specific-parts)).
 ## What it does
 
 - On power-up (or `KEY0`), the engine acts as the **AXI-Lite master**. It brings the link
-  up (`CONTROL`/`TXDIVCNT`), reads back the SpaceWire `CORE_ID` and polls
-  `STATUS`.
+  up (`CONTROL`/`TXDIVCNT`), reads back the SpaceWire `CORE_ID` and `VERSION`,
+  and polls `STATUS`.
 - It then runs the fabric **self-check**: 4 back-to-back packets of 16 PRBS
   bytes + EOP go out over the looped-back link and are checked on the way in
   (a dropped, duplicated or corrupted character fails the check).
@@ -184,7 +184,7 @@ matches the debug-core RTL in the build:
 `python -m pip install ./examples/arty_a7100t/fpgacapZero`.
 
 ```sh
-python examples/de25_nano/host_loopback_test.py              # identity, CORE_ID, self-check, data-mover, EIO
+python examples/de25_nano/host_loopback_test.py              # identity, CORE_ID, VERSION, self-check, data-mover, EIO
 python examples/de25_nano/host_loopback_test.py --inject     # transmit-side error injection + recovery
 python examples/de25_nano/host_loopback_test.py --timecode   # TimeCode loopback
 python examples/de25_nano/host_loopback_test.py --eep        # EEP vs EOP round-trip
@@ -235,7 +235,9 @@ The fcapz debug cores are most of the design. The SpaceWire core itself is about
 fitter packs: the previous compile (fpgacapZero `552958c`) needed about 3,200
 ALMs for the debug cores with almost the same register count (4,839). Fmax is the Quartus restricted Fmax of the
 slowest corner. The critical `clk` path is the engine's register-read mux
-(`r_addr` -> `s_axi_rdata`); Quartus only works to the 50 MHz requirement, so
+(`r_addr` -> `s_axi_rdata`) in the Verilog build, and the power-on reset
+(`por_sr`) into the EJTAG-AXI response FIFO in the VHDL build. Quartus only
+works to the 50 MHz requirement, so
 Fmax moves between compiles (earlier compiles of nearly the same design reached
 151 to 233 MHz). The fcapz async-FIFO Gray-pointer crossings meet their 8 ns
 `set_max_skew` / `set_net_delay` bounds with at least 5.8 / 7.2 ns of slack. A full compile takes about 4.5 minutes on a 16-core machine
@@ -267,7 +269,7 @@ about 59.4M characters each, with 0 errors. The table below is from
 | Check | Result |
 | --- | --- |
 | LEDs after configuration | all four lit (bring-up, link, self-check done, passed) |
-| Identity / `CORE_ID` / scratch | `SPWL`, `SPWR`, HDL fingerprint `V` / `H`, no aliasing at 0x100 |
+| Identity / `CORE_ID` / `VERSION` / scratch | `SPWL`, `SPWR`, HDL fingerprint `V` / `H`, no aliasing at 0x100 (`VERSION` checked since 2026-12-13) |
 | Power-on self-check | 4 packets x (16 PRBS + EOP): TX = RX = 68, 0 errors |
 | Host data-mover | 5-byte packet + EOP looped back intact |
 | EIO | `0x0F` (link, bring-up, done, pass) |

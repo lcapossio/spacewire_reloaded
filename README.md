@@ -270,7 +270,7 @@ The complete DE25-Nano example (`spw_axi_top` in the generic configuration, the 
 | Verilog | 3,588 / 46,800 | 6,158 | 5 (86,016) | 0 | +13.420 / +0.044 ns | 152 MHz | 224 / 294 / 2 |
 | VHDL | 3,566 / 46,800 | 6,171 | 5 (86,016) | 0 | +14.648 / +0.033 ns | 187 MHz | 229 / 294 / 2 |
 
-Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 225 ALMs plus its two FIFO RAMs. The `clk` Fmax is set by the example engine's register-read mux, not the SpaceWire core, and since Quartus only works to the 50 MHz requirement it varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
+Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 225 ALMs plus its two FIFO RAMs. The worst `clk` path is outside the SpaceWire core: the example engine's register-read mux in the Verilog build, and the power-on reset into the debug core's response FIFO in the VHDL build. Quartus only works to the 50 MHz requirement, so Fmax varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
 
 ### Libero place-and-route (PolarFire SoC, full Discovery Kit design)
 

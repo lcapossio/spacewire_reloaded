@@ -37,7 +37,7 @@ isolated in two wrappers (see [Vendor-specific parts](#vendor-specific-parts)).
 
 - On power-up (or `SWITCH1`), the engine acts as the **AXI-Lite master**. It
   brings the link up (`CONTROL`/`TXDIVCNT`), reads back the SpaceWire
-  `CORE_ID` and polls `STATUS`.
+  `CORE_ID` and `VERSION`, and polls `STATUS`.
 - It then runs the fabric **self-check**: 4 back-to-back packets of 16 PRBS
   bytes + EOP go out over the looped-back link and are checked on the way in
   (a dropped, duplicated or corrupted character fails the check).
@@ -243,7 +243,7 @@ freshly configured design. The JTAG channel defaults to
 plugged in.
 
 ```sh
-python examples/mpfs_disco_kit/host_loopback_test.py              # identity, CORE_ID, self-check, data-mover, EIO
+python examples/mpfs_disco_kit/host_loopback_test.py              # identity, CORE_ID, VERSION, self-check, data-mover, EIO
 python examples/mpfs_disco_kit/host_loopback_test.py --inject     # transmit-side error injection + recovery
 python examples/mpfs_disco_kit/host_loopback_test.py --timecode   # TimeCode loopback
 python examples/mpfs_disco_kit/host_loopback_test.py --eep        # EEP vs EOP round-trip
@@ -326,7 +326,7 @@ about 59.2M characters each, with 0 errors. The table lists the 2026-11-09 measu
 | --- | --- |
 | LEDs after programming | all four lit (bring-up, link, self-check done, passed) |
 | Reset after reprogramming | `SCRATCH` and `CTRL` back to their reset values, fresh self-check, also when the same bitstream is reprogrammed |
-| Identity / `CORE_ID` / scratch | `SPWL`, `SPWR`, HDL fingerprint `V` / `H`, no aliasing at 0x100 |
+| Identity / `CORE_ID` / `VERSION` / scratch | `SPWL`, `SPWR`, HDL fingerprint `V` / `H`, no aliasing at 0x100 (`VERSION` checked since 2026-12-13) |
 | Power-on self-check | 4 packets x (16 PRBS + EOP): TX = RX = 68, 0 errors |
 | Host data-mover | 5-byte packet + EOP looped back intact |
 | EIO | `0x0F` (link, bring-up, done, pass) |

@@ -5,7 +5,8 @@
 """fpgacapZero (fcapz) host verification of the Arty A7-100T SpaceWire loopback.
 
 Talks to the programmed board over JTAG and checks, end to end:
-  * example identity and the SpaceWire CORE_ID read back through AXI-Lite,
+  * example identity and the SpaceWire CORE_ID and VERSION read back through
+    AXI-Lite,
   * automatic link bring-up and the fabric self-check result/counters,
   * a host-driven loopback through the AXI data-mover (TXDATA/RXDATA),
   * the same status mirrored on the EIO probe inputs.
@@ -162,7 +163,7 @@ def run(args) -> int:
     axi.axi_write(SCRATCH, 0xCAFEF00D)
     expect(axi.axi_read(SCRATCH) == 0xCAFEF00D, "SCRATCH read-back")
 
-    # --- bring-up + CORE_ID over AXI-Lite ---
+    # --- bring-up + CORE_ID and VERSION over AXI-Lite ---
     poll(lambda: axi.axi_read(STATUS), ST_BRINGUP_DONE)
     expect(axi.axi_read(SPW_COREID) == EXPECT_SPW_COREID,
            "SpaceWire CORE_ID 'SPWR' read back over AXI-Lite")
