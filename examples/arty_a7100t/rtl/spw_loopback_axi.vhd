@@ -15,7 +15,7 @@ use ieee.numeric_std.all;
 entity spw_loopback_axi is
     generic (
         EXAMPLE_ID:    std_logic_vector(31 downto 0) := x"5350574C"; -- "SPWL"
-        EXAMPLE_VER:   std_logic_vector(31 downto 0) := x"00010000";
+        EXAMPLE_VER:   std_logic_vector(31 downto 0) := x"00010100";
         LINK_TXDIVCNT: std_logic_vector(7 downto 0)  := x"09";
         SELFTEST_LEN:  integer := 16;
         SELFTEST_PKTS: integer := 4
@@ -99,6 +99,7 @@ end entity spw_loopback_axi;
 architecture rtl of spw_loopback_axi is
 
     constant SPW_REG_CORE_ID:     std_logic_vector(7 downto 0) := x"00";
+    constant SPW_REG_VERSION:     std_logic_vector(7 downto 0) := x"04";
     constant SPW_REG_CONTROL:     std_logic_vector(7 downto 0) := x"08";
     constant SPW_REG_STATUS:      std_logic_vector(7 downto 0) := x"0C";
     constant SPW_REG_TXDIVCNT:    std_logic_vector(7 downto 0) := x"10";
@@ -109,7 +110,8 @@ architecture rtl of spw_loopback_axi is
     type m_state_t is (M_RST, M_CRST_AW, M_CRST_B, M_CTRL_AW, M_CTRL_B,
                        M_DIV_AW, M_DIV_B, M_ID_AR, M_ID_R, M_STAT_AR, M_STAT_R,
                        M_CLR_AW, M_CLR_B,
-                       M_TC_CLR_AW, M_TC_CLR_B, M_TC_TX_AW, M_TC_TX_B, M_TCRX_R);
+                       M_TC_CLR_AW, M_TC_CLR_B, M_TC_TX_AW, M_TC_TX_B, M_TCRX_R,
+                       M_VER_R);
     type t_state_t is (T_IDLE, T_FLUSH, T_DATA, T_EOP, T_DONE);
     type w_state_t is (W_IDLE, W_DATA, W_RESP);
     type r_state_t is (R_IDLE, R_DATA);
@@ -129,6 +131,7 @@ architecture rtl of spw_loopback_axi is
     signal arvalid_m: std_logic;
     signal rready_m:  std_logic;
     signal spw_coreid_r: std_logic_vector(31 downto 0);
+    signal spw_version_r: std_logic_vector(31 downto 0);
     signal spw_status_r: std_logic_vector(31 downto 0);
     signal bringup_done_r: std_logic;
     signal errclr_pending: std_logic;   -- clear sticky spw errors once link is up
@@ -268,6 +271,7 @@ architecture rtl of spw_loopback_axi is
                 when x"30" => rd := std_logic_vector(to_unsigned(rx_pkt, 32));
                 when x"34" => rd(1 downto 0) := errinj_r;
                 when x"38" => rd := spw_tc_rx_r;  -- received time-code mirror
+                when x"3C" => rd := spw_version_r;  -- SpaceWire VERSION readback
                 when others => null;
             end case;
         end if;
@@ -326,6 +330,7 @@ begin
                 wdata_m <= (others => '0'); wvalid_m <= '0'; bready_m <= '0';
                 araddr_m <= (others => '0'); arvalid_m <= '0'; rready_m <= '0';
                 spw_coreid_r <= (others => '0'); spw_status_r <= (others => '0');
+                spw_version_r <= (others => '0');
                 bringup_done_r <= '0';
                 errclr_pending <= '0';
                 spw_tc_rx_r <= (others => '0');
@@ -407,8 +412,16 @@ begin
                     when M_ID_R =>
                         if m_axil_rvalid = '1' then
                             spw_coreid_r <= m_axil_rdata;
-                            rready_m     <= '0';
-                            mstate       <= M_STAT_AR;
+                            araddr_m     <= SPW_REG_VERSION;
+                            arvalid_m    <= '1';
+                            mstate       <= M_VER_R;  -- rready stays high
+                        end if;
+                    when M_VER_R =>
+                        if m_axil_arready = '1' then arvalid_m <= '0'; end if;
+                        if m_axil_rvalid = '1' then
+                            spw_version_r <= m_axil_rdata;
+                            rready_m      <= '0';
+                            mstate        <= M_STAT_AR;
                         end if;
                     when M_STAT_AR =>
                         araddr_m  <= SPW_REG_STATUS;

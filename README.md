@@ -88,7 +88,7 @@ The AXI-Lite control/status block uses 32-bit little-endian registers in a 64-by
 | Offset | Name | Access | Reset | Description |
 | --- | --- | --- | --- | --- |
 | `0x00` | `CORE_ID` | RO | `0x53505752` | Core identifier, ASCII `SPWR`. |
-| `0x04` | `VERSION` | RO | `0x00010001` | Core version. |
+| `0x04` | `VERSION` | RO | `0x00010001` | Core version: bits `[31:16]` major, `[15:8]` minor, `[7:0]` patch, so `0x00010001` is 1.0.1. |
 | `0x08` | `CONTROL` | RW | `0x00000000` | Link control bits. |
 | `0x0C` | `STATUS` | RO | live | Link, FIFO, TimeCode, and error status. |
 | `0x10` | `TXDIVCNT` | RW | `0x00000000` | Run-state transmit divider, low byte only. The transmitted bit rate is the active TX clock divided by `TXDIVCNT + 1`. Startup uses the derived 10 Mbit/s divider instead. |
@@ -215,7 +215,7 @@ RTL line coverage is measured separately with Verilator: `python3 tests/cocotb/v
 [`examples/arty_a7100t/`](examples/arty_a7100t/) is a complete hardware-validation design for the Digilent Arty A7-100T (`xc7a100tcsg324-1`). A single `spw_axi_top` link is run in loopback and verified over JTAG with [fpgacapZero](https://github.com/lcapossio/fpgacapZero) ("fcapz"), which is pulled in as a git submodule. The example ships in both Verilog and VHDL.
 
 - Loopback is internal (`spw_do/spw_so` wired to `spw_di/spw_si` inside the FPGA) or external through Pmod JA, selected by the `LOOPBACK_INTERNAL` generic/parameter.
-- A small engine (`spw_loopback_axi`) is the AXI-Lite master that brings the link up and reads back the SpaceWire `CORE_ID`, owns the N-Char AXI-Stream for a fabric self-check and a host data-mover, and presents an AXI4 register file to the fpgacapZero EJTAG-AXI bridge. Two ELAs capture the SpaceWire D/S lines and the received byte; two EIOs and the LEDs mirror link/self-check status.
+- A small engine (`spw_loopback_axi`) is the AXI-Lite master that brings the link up and reads back the SpaceWire `CORE_ID` and `VERSION`, owns the N-Char AXI-Stream for a fabric self-check and a host data-mover, and presents an AXI4 register file to the fpgacapZero EJTAG-AXI bridge. Two ELAs capture the SpaceWire D/S lines and the received byte; two EIOs and the LEDs mirror link/self-check status.
 - The same cocotb test drives the engine over its AXI4 slave (exactly as fcapz does) and passes against both the Verilog (Icarus) and VHDL (GHDL) builds; the `fcapz` host script repeats the checks on real hardware.
 
 See [`examples/arty_a7100t/README.md`](examples/arty_a7100t/README.md) for the register map, build, simulation, and hardware-verification steps, plus resource/timing numbers.
@@ -226,7 +226,7 @@ See [`examples/arty_a7100t/README.md`](examples/arty_a7100t/README.md) for the r
 
 - One `spw_axi_top` link in internal loopback, clocked from the board's 50 MHz `CLOCK1_50`, running at 10 Mbit/s (generic RX/TX front ends).
 - After configuration (or `KEY0`), the engine brings the link up over AXI-Lite and runs the fabric self-check on its own; `LEDR0`-`LEDR3` show bring-up, link running, self-check done and passed (all four lit = pass). No host is needed.
-- With a host, the Arty example's fpgacapZero checks run unchanged over the on-board USB-Blaster III (fcapz `usb_blaster` backend, Quartus `quartus_stp`): identity and `CORE_ID`, self-check counters, host data-mover, TimeCodes, EEP, error injection, fault under load, a PRBS soak and an ELA capture of the D/S lines.
+- With a host, the Arty example's fpgacapZero checks run unchanged over the on-board USB-Blaster III (fcapz `usb_blaster` backend, Quartus `quartus_stp`): identity, `CORE_ID` and `VERSION`, self-check counters, host data-mover, TimeCodes, EEP, error injection, fault under load, a PRBS soak and an ELA capture of the D/S lines.
 - A board-level cocotb test drives only the real pins (clock, keys) and checks the LEDs, for Verilog (Icarus) and VHDL (GHDL); it is part of `python build.py test`.
 - `python build.py quartus` compiles to a `.sof`; `--program` also programs the board over JTAG.
 

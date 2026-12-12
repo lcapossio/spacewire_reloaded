@@ -14,7 +14,7 @@ N-Char data path. The example wraps it with a small engine (`spw_loopback_axi`)
 that:
 
 - is the **AXI-Lite master** that brings the link up (writes `CONTROL`/`TXDIVCNT`),
-  reads back the SpaceWire `CORE_ID`, and polls `STATUS`;
+  reads back the SpaceWire `CORE_ID` and `VERSION`, and polls `STATUS`;
 - owns the N-Char **AXI-Stream** TX/RX and runs either a fabric **self-check**
   (sends `SELFTEST_PKTS` back-to-back packets, each `SELFTEST_LEN` PRBS bytes +
   EOP, with the PRBS sequence continuing across packets so any dropped or
@@ -86,7 +86,7 @@ All four lit = link up and loopback self-check passed. `btn[0]` resets the desig
 | Offset | Name | Access | Description |
 | --- | --- | --- | --- |
 | `0x00` | `EXAMPLE_ID` | RO | ASCII `SPWL` |
-| `0x04` | `EXAMPLE_VER` | RO | `0x000100xx`; low byte is an ASCII HDL fingerprint: `V` (0x56) = Verilog build, `H` (0x48) = VHDL build |
+| `0x04` | `EXAMPLE_VER` | RO | `0x000101xx`: example version 1.1 in `[31:8]`; the low byte is an ASCII HDL fingerprint: `V` (0x56) = Verilog build, `H` (0x48) = VHDL build |
 | `0x08` | `SCRATCH` | RW | host R/W sanity word |
 | `0x0C` | `CTRL` | RW | `[0]` selftest_en (reset 1), `[1]` selftest_start, `[2]` soft_reset, `[3]` selftest_loop (continuous free-running self-check) |
 | `0x10` | `STATUS` | RO | `[0]` link_running `[1]` busy `[2]` done `[3]` pass `[4]` tx_ready `[5]` rx_valid `[6]` bringup_done `[11:8]` spw errors |
@@ -98,6 +98,7 @@ All four lit = link up and loopback self-check passed. `btn[0]` resets the desig
 | `0x30` | `PKTCOUNT` | RO | self-check packets received (EOP count) |
 | `0x34` | `ERRINJ` | RW | transmit-side fault injection (applied to the outgoing D/S before the pins, so it affects internal **and** external loopback): `[0]` freeze (hold D/S static, a disconnect) `[1]` invert outgoing `D` (corrupts the Data line, a parity/link error). Clear to `0` then pulse `CTRL` soft_reset to recover |
 | `0x38` | `TIMECODE` | RW | SpaceWire TimeCode loopback. Write `[7:0]` = time-code (`[7:6]` control + `[5:0]` time): the engine clears the received-valid then sends it over the link. Read `[5:0]` = last received time, `[7:6]` = control, `[31]` = valid (mirrors the core TIMECODE_RX, refreshed every status poll) |
+| `0x3C` | `SPW_VERSION` | RO | SpaceWire `VERSION` read back over AXI-Lite (`0x00010001` = 1.0.1: `[31:16]` major, `[15:8]` minor, `[7:0]` patch) |
 
 ## Build
 
@@ -244,13 +245,14 @@ is ~10 samples wide). Example output shows the SpaceWire Data-Strobe encoding
 ```
 
 Or drive the cores directly with the `fcapz` CLI, e.g. read the example ID and
-the SpaceWire CORE_ID:
+the SpaceWire CORE_ID and VERSION:
 
 ```sh
 fcapz --backend hw_server --port 3121 --tap xc7a100t \
     --program examples/arty_a7100t/spw_arty_a7100t_top.bit \
     axi-read 0x00            # -> 0x5350574C "SPWL"
 fcapz --backend hw_server --port 3121 --tap xc7a100t axi-read 0x14   # -> 0x53505752 "SPWR"
+fcapz --backend hw_server --port 3121 --tap xc7a100t axi-read 0x3C   # -> 0x00010001 (1.0.1)
 ```
 
 ### Hardware results

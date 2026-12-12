@@ -51,6 +51,7 @@ ERRCOUNT    = 0x2C
 PKTCOUNT    = 0x30
 ERRINJ      = 0x34
 TIMECODE    = 0x38
+SPW_VERSION = 0x3C
 
 TC_VALID    = 1 << 31     # TIMECODE read: a time-code was received
 BEAT_TLAST  = 1 << 8
@@ -75,6 +76,8 @@ CTRL_SELFTEST_LOOP = 1 << 3
 
 EXPECT_EXAMPLE_ID = 0x5350574C  # "SPWL"
 EXPECT_SPW_COREID = 0x53505752  # "SPWR"
+EXPECT_SPW_VERSION = 0x00010001  # 1.0.1: [31:16] major, [15:8] minor, [7:0] patch
+EXPECT_EXAMPLE_VER = 0x000101    # EXAMPLE_VER[31:8]; [7:0] is the HDL fingerprint
 SELFTEST_LEN = 16
 SELFTEST_PKTS = 4
 
@@ -149,7 +152,7 @@ def run(args) -> int:
     ver = axi.axi_read(EXAMPLE_VER)
     hdl = {ord("V"): "Verilog", ord("H"): "VHDL"}.get(ver & 0xFF, "unknown")
     print(f"  example version: {ver:#010x}  (live build = {hdl})")
-    expect((ver >> 8) == 0x000100 and (ver & 0xFF) in (ord("V"), ord("H")),
+    expect((ver >> 8) == EXPECT_EXAMPLE_VER and (ver & 0xFF) in (ord("V"), ord("H")),
            f"EXAMPLE_VER carries a valid HDL fingerprint ({hdl})")
 
     # --- out-of-range decode must not alias the register map ---
@@ -163,6 +166,11 @@ def run(args) -> int:
     poll(lambda: axi.axi_read(STATUS), ST_BRINGUP_DONE)
     expect(axi.axi_read(SPW_COREID) == EXPECT_SPW_COREID,
            "SpaceWire CORE_ID 'SPWR' read back over AXI-Lite")
+    spw_ver = axi.axi_read(SPW_VERSION)
+    print(f"  SpaceWire core version: {spw_ver:#010x} = {spw_ver >> 16}."
+          f"{(spw_ver >> 8) & 0xFF}.{spw_ver & 0xFF}")
+    expect(spw_ver == EXPECT_SPW_VERSION,
+           f"SpaceWire VERSION {EXPECT_SPW_VERSION:#010x} read back over AXI-Lite")
     poll(lambda: axi.axi_read(STATUS), ST_LINK_RUNNING)
     expect(True, "SpaceWire link running (loopback)")
 

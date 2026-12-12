@@ -284,7 +284,7 @@ begin
 
     u_engine: entity work.spw_loopback_axi
         generic map (
-            EXAMPLE_ID => x"5350574C", EXAMPLE_VER => x"00010048", -- low byte 'H' = VHDL build
+            EXAMPLE_ID => x"5350574C", EXAMPLE_VER => x"00010148", -- low byte 'H' = VHDL build
             LINK_TXDIVCNT => std_logic_vector(to_unsigned(LINK_TXDIVCNT, 8)),
             SELFTEST_LEN => 16)
         port map (

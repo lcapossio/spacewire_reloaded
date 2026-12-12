@@ -179,7 +179,7 @@ module spw_mpfs_disco_kit_top #(
     // ====================================================================
     spw_loopback_axi #(
         .EXAMPLE_ID(32'h5350574C),   // "SPWL"
-        .EXAMPLE_VER(32'h00010056),  // low byte 'V' = Verilog build fingerprint
+        .EXAMPLE_VER(32'h00010156),  // low byte 'V' = Verilog build fingerprint
         .LINK_TXDIVCNT(LINK_TXDIVCNT[7:0]),
         .SELFTEST_LEN(8'd16)
     ) u_engine (

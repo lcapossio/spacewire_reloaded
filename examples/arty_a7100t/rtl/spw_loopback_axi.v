@@ -18,7 +18,8 @@
  *
  * The host register map (AXI4 slave, byte offsets, 32-bit little-endian):
  *   0x00 EXAMPLE_ID  RO  ASCII "SPWL"
- *   0x04 EXAMPLE_VER RO  example design version
+ *   0x04 EXAMPLE_VER RO  example design version; [7:0] is an ASCII HDL
+ *                        fingerprint ('V' Verilog, 'H' VHDL)
  *   0x08 SCRATCH     RW  free R/W word for a host sanity check
  *   0x0C CTRL        RW  [0] selftest_en (reset 1)
  *                        [1] selftest_start (write-1 pulse, restart self-check)
@@ -48,6 +49,8 @@
  *                          time-code over the link;
  *                        read  [5:0]=last received time [7:6]=ctrl [31]=valid
  *                          (mirrors spw_axi_top TIMECODE_RX, refreshed every poll)
+ *   0x3C SPW_VERSION RO  VERSION read back from spw_axi_top over AXI-Lite
+ *                        ([31:16] major, [15:8] minor, [7:0] patch)
  *
  * spw error bits are visible in STATUS[11:8] and SPW_STATUS[11:8] (sticky). A
  * CTRL[2] soft_reset re-runs bring-up, which first W1C-clears the sticky errors
@@ -77,7 +80,7 @@
 
 module spw_loopback_axi #(
     parameter [31:0] EXAMPLE_ID  = 32'h5350574C, // "SPWL"
-    parameter [31:0] EXAMPLE_VER = 32'h00010000,
+    parameter [31:0] EXAMPLE_VER = 32'h00010100,
     parameter [7:0]  LINK_TXDIVCNT = 8'd9,       // ~ sysfreq/(divcnt+1) run rate
     parameter [7:0]  SELFTEST_LEN  = 8'd16,      // PRBS data bytes per packet
     parameter [7:0]  SELFTEST_PKTS = 8'd4        // back-to-back packets per run
@@ -158,6 +161,7 @@ module spw_loopback_axi #(
 
     // spw_axi_lite_regs register byte offsets (see rtl/.../spw_axi_lite_regs).
     localparam [7:0] SPW_REG_CORE_ID     = 8'h00;
+    localparam [7:0] SPW_REG_VERSION     = 8'h04;
     localparam [7:0] SPW_REG_CONTROL     = 8'h08;
     localparam [7:0] SPW_REG_STATUS      = 8'h0C;
     localparam [7:0] SPW_REG_TXDIVCNT    = 8'h10;
@@ -170,6 +174,7 @@ module spw_loopback_axi #(
     reg        selftest_en_r;
     reg        selftest_loop_r;   // continuous (free-running) self-check
     reg [31:0] spw_coreid_r;
+    reg [31:0] spw_version_r;
     reg [31:0] spw_status_r;
     reg [31:0] txcount_r;
     reg [31:0] rxcount_r;
@@ -223,7 +228,8 @@ module spw_loopback_axi #(
     // ====================================================================
     // AXI-Lite master bring-up + status poll FSM.
     // Sequence: clear sticky errors (W1C REG_ERROR), write CONTROL
-    // (autostart|linkstart), write TXDIVCNT, read CORE_ID, then loop reading
+    // (autostart|linkstart), write TXDIVCNT, read CORE_ID and VERSION, then
+    // loop reading
     // STATUS forever. soft_reset re-runs from the error clear, so the link
     // recovers and the sticky error bits are cleared.
     // ====================================================================
@@ -245,7 +251,8 @@ module spw_loopback_axi #(
         M_TC_CLR_B  = 5'd14,
         M_TC_TX_AW  = 5'd15,    // write spw TIMECODE_TX (send the time-code)
         M_TC_TX_B   = 5'd16,
-        M_TCRX_R    = 5'd17;    // read spw TIMECODE_RX, mirror into spw_tc_rx_r
+        M_TCRX_R    = 5'd17,    // read spw TIMECODE_RX, mirror into spw_tc_rx_r
+        M_VER_R     = 5'd18;    // read spw VERSION into spw_version_r
     reg [4:0] mstate;
     reg       errclr_pending;   // clear sticky spw errors once after link is up
 
@@ -261,6 +268,7 @@ module spw_loopback_axi #(
             m_axil_arvalid <= 1'b0;
             m_axil_rready  <= 1'b0;
             spw_coreid_r   <= 32'd0;
+            spw_version_r  <= 32'd0;
             spw_status_r   <= 32'd0;
             bringup_done_r <= 1'b0;
             errclr_pending <= 1'b0;
@@ -352,7 +360,16 @@ module spw_loopback_axi #(
                 end
                 M_ID_R: begin
                     if (m_axil_rvalid) begin
-                        spw_coreid_r  <= m_axil_rdata;
+                        spw_coreid_r   <= m_axil_rdata;
+                        m_axil_araddr  <= SPW_REG_VERSION;
+                        m_axil_arvalid <= 1'b1;
+                        mstate         <= M_VER_R;  // rready stays high
+                    end
+                end
+                M_VER_R: begin
+                    if (m_axil_arready) m_axil_arvalid <= 1'b0;
+                    if (m_axil_rvalid) begin
+                        spw_version_r <= m_axil_rdata;
                         m_axil_rready <= 1'b0;
                         mstate        <= M_STAT_AR;
                     end
@@ -827,6 +844,7 @@ module spw_loopback_axi #(
                 8'h30: reg_read = rx_pkt;             // packets received (EOP count)
                 8'h34: reg_read = {30'd0, errinj_r};  // error-injection control
                 8'h38: reg_read = spw_tc_rx_r;        // received time-code mirror
+                8'h3C: reg_read = spw_version_r;      // SpaceWire VERSION readback
                 default: reg_read = 32'd0;
             endcase
         end

@@ -5,6 +5,9 @@
 --
 -- AXI4-Lite control and status registers for SpaceWire Reloaded.
 --
+-- VERSION encoding: [31:16] major, [15:8] minor, [7:0] patch
+-- (x"00010001" = 1.0.1).
+--
 
 library ieee;
 use ieee.std_logic_1164.all;
