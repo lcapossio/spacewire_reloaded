@@ -254,12 +254,12 @@ Four views are reported: vendor place-and-route numbers from Vivado (Artix-7), Q
 
 | Config | Source | LUTs | FFs | BRAM (RAMB18) | DSP | System `clk` Fmax |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| generic RX/TX, 20 MHz | Verilog | 365 | 369 | 2 | 0 | 175 MHz |
-| generic RX/TX, 20 MHz | VHDL-derived | 358 | 369 | 2 | 0 | 181 MHz |
-| fast RX/TX, 50/100 MHz | Verilog | 525 | 548 | 2 | 0 | 171 MHz |
-| fast RX/TX, 50/100 MHz | VHDL-derived | 538 | 548 | 2 | 0 | 169 MHz |
+| generic RX/TX, 20 MHz | Verilog | 368 | 369 | 2 | 0 | 168 MHz |
+| generic RX/TX, 20 MHz | VHDL-derived | 368 | 369 | 2 | 0 | 175 MHz |
+| fast RX/TX, 50/100 MHz | Verilog | 528 | 546 | 2 | 0 | 172 MHz |
+| fast RX/TX, 50/100 MHz | VHDL-derived | 522 | 547 | 2 | 0 | 171 MHz |
 
-The core is small — a few hundred LUTs/FFs and one block-RAM tile (the two RAMB18 are the RX and TX N-Char FIFOs), no DSP — and the two language sources track each other closely. The system-clock domain reaches ~170-180 MHz on this -1 part, comfortably above every SpaceWire operating point (the generic configuration targets a 20 MHz system clock; the fast configuration targets 50 MHz). In the fast configuration the oversampling receive and fast transmit domains close even higher (`rxclk` ~277 MHz, `txclk` ~290-305 MHz), so the system clock is the limiter. These are out-of-context core numbers (no I/O buffers or board constraints); the full-chip Arty design, including the fpgacapZero debug infrastructure, is reported in [`examples/arty_a7100t/README.md`](examples/arty_a7100t/README.md).
+The core is small — a few hundred LUTs/FFs and one block-RAM tile (the two RAMB18 are the RX and TX N-Char FIFOs), no DSP — and the two language sources track each other closely. The system-clock domain reaches ~170 MHz (168-175 MHz) on this -1 part, comfortably above every SpaceWire operating point (the generic configuration targets a 20 MHz system clock; the fast configuration targets 50 MHz). In the fast configuration the oversampling receive and fast transmit domains close even higher (`rxclk` ~258-270 MHz, `txclk` ~294-312 MHz), so the system clock is the limiter. These are out-of-context core numbers (no I/O buffers or board constraints); the full-chip Arty design, including the fpgacapZero debug infrastructure, is reported in [`examples/arty_a7100t/README.md`](examples/arty_a7100t/README.md).
 
 ### Quartus place-and-route (Agilex 5, full DE25-Nano design)
 
@@ -278,8 +278,8 @@ The complete Discovery Kit example (`spw_axi_top` in the generic configuration, 
 
 | Source | Whole design 4LUT | DFF | uSRAM / LSRAM | Math | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (4LUT / DFF / LSRAM) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 4,925 / 93,516 | 3,677 | 15 / 5 | 0 | +12.807 / +0.068 ns | 192 MHz | 554 / 337 / 2 |
-| VHDL | 4,896 / 93,516 | 3,669 | 15 / 5 | 0 | +12.716 / +0.066 ns | 190 MHz | 559 / 337 / 2 |
+| Verilog | 4,936 / 93,516 | 3,677 | 15 / 5 | 0 | +13.137 / +0.074 ns | 174 MHz | 572 / 337 / 2 |
+| VHDL | 4,925 / 93,516 | 3,669 | 15 / 5 | 0 | +12.739 / +0.066 ns | 187 MHz | 574 / 337 / 2 |
 
 As on Agilex 5, the fpgacapZero debug cores are most of the area (about 3,400 LUTs); the `clk` Fmax is set by the example engine's register-read mux. Per-block numbers and the TCK timing are in [`examples/mpfs_disco_kit/README.md`](examples/mpfs_disco_kit/README.md).
 
