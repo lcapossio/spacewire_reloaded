@@ -270,10 +270,12 @@ with fpgacapZero main (`3f26e61`), and on 2026-11-08 with fpgacapZero main
 `host_loopback_test.py` (basic, `--inject`, `--timecode`, `--eep`,
 `--loadfault`, `--stress 60` with 0 PRBS/framing errors) and
 `ela_capture_demo.py` were run on each build: 28/28 PASS. The packet counts
-below are from the earlier runs. On 2026-12-07 the PR #8 Verilog builds
-listed under [FPGA resource usage and timing](#fpga-resource-usage-and-timing)
-passed the same seven checks each. The PR #8 VHDL builds listed there have
-not yet been run on the board.
+below are from the earlier runs. The PR #8 builds listed under
+[FPGA resource usage and timing](#fpga-resource-usage-and-timing) passed the
+same seven checks each: the Verilog builds on 2026-12-07 and the VHDL builds
+on 2026-12-12. In the 2026-12-12 `--stress 60` runs, generic VHDL looped back
+3,499,451 packets (59.5M chars) and fast VHDL 34,973,252 packets (594.5M
+chars), both with ERR=0.
 
 | Check | generic Verilog (10 Mbit/s) | generic VHDL (10 Mbit/s) | fast Verilog (100 Mbit/s) | fast VHDL (100 Mbit/s) |
 | --- | --- | --- | --- | --- |
