@@ -219,24 +219,24 @@ Whole design (SpaceWire core, loopback engine, fcapz debug cores, reset logic):
 
 | Build | ALMs | Registers | RAM blocks (bits) | DSP / PLL | Pins | `clk` setup / hold slack | `clk` Fmax | TCK Fmax |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Verilog | 3,588 / 46,800 | 6,158 | 5 (86,016) | 0 / 0 | 7 | +13.420 / +0.044 ns | 152 MHz | 49.7 MHz |
-| VHDL | 3,566 / 46,800 | 6,171 | 5 (86,016) | 0 / 0 | 7 | +14.648 / +0.033 ns | 187 MHz | 49.7 MHz |
+| Verilog | 3,594 / 46,800 | 6,177 | 5 (86,016) | 0 / 0 | 7 | +13.727 / +0.049 ns | 159 MHz | 49.7 MHz |
+| VHDL | 3,575 / 46,800 | 6,150 | 5 (86,016) | 0 / 0 | 7 | +15.027 / +0.035 ns | 201 MHz | 49.7 MHz |
 
 By entity (Quartus fitter "ALMs needed"):
 
 | Entity | Verilog ALMs / registers / M20K | VHDL ALMs / registers / M20K |
 | --- | --- | --- |
-| SpaceWire core (`spw_axi_top`) | 224 / 294 / 2 | 229 / 294 / 2 |
-| Loopback engine (`spw_loopback_axi`) | 611 / 566 / 0 | 565 / 558 / 0 |
-| fcapz debug (`de25_debug`: ELA 16 x 1024, EIO, EJTAG-AXI) | 2,668 / 4,841 / 3 | 2,686 / 4,841 / 3 |
+| SpaceWire core (`spw_axi_top`) | 224 / 294 / 2 | 232 / 294 / 2 |
+| Loopback engine (`spw_loopback_axi`) | 615 / 567 / 0 | 571 / 559 / 0 |
+| fcapz debug (`de25_debug`: ELA 16 x 1024, EIO, EJTAG-AXI) | 2,671 / 4,841 / 3 | 2,687 / 4,841 / 3 |
 
 The fcapz debug cores are most of the design. The SpaceWire core itself is about
 225 ALMs plus its two RX/TX FIFO RAMs. "ALMs needed" depends on how densely the
 fitter packs: the previous compile (fpgacapZero `552958c`) needed about 3,200
 ALMs for the debug cores with almost the same register count (4,839). Fmax is the Quartus restricted Fmax of the
 slowest corner. The critical `clk` path is the engine's register-read mux
-(`r_addr` -> `s_axi_rdata`) in the Verilog build, and the power-on reset
-(`por_sr`) into the EJTAG-AXI response FIFO in the VHDL build. Quartus only
+(`r_addr` -> `s_axi_rdata`) in the Verilog build, and a path inside the
+EJTAG-AXI bridge (burst length into its response FIFO) in the VHDL build. Quartus only
 works to the 50 MHz requirement, so
 Fmax moves between compiles (earlier compiles of nearly the same design reached
 151 to 233 MHz). The fcapz async-FIFO Gray-pointer crossings meet their 8 ns
@@ -262,8 +262,8 @@ and timing are listed above. Each time `host_loopback_test.py` (basic,
 PRBS/framing errors) and `ela_capture_demo.py` were run on each build: 14/14
 PASS. Since 2026-12-13 the basic check also reads the core `VERSION` back
 over AXI-Lite; both builds returned `0x00010001` (1.0.1). That day the
-60-second soak looped back 3,491,136 (Verilog) and 3,491,411 (VHDL) packets,
-about 59.4M characters each, with 0 errors. The table below is from
+60-second soak looped back 3,489,399 (Verilog) and 3,489,034 (VHDL) packets,
+about 59.3M characters each, with 0 errors. The table below is from
 2026-10-12.
 
 | Check | Result |

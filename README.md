@@ -267,10 +267,10 @@ The complete DE25-Nano example (`spw_axi_top` in the generic configuration, the 
 
 | Source | Whole design ALMs | Registers | RAM blocks (bits) | DSP | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (ALMs / registers / M20K) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 3,588 / 46,800 | 6,158 | 5 (86,016) | 0 | +13.420 / +0.044 ns | 152 MHz | 224 / 294 / 2 |
-| VHDL | 3,566 / 46,800 | 6,171 | 5 (86,016) | 0 | +14.648 / +0.033 ns | 187 MHz | 229 / 294 / 2 |
+| Verilog | 3,594 / 46,800 | 6,177 | 5 (86,016) | 0 | +13.727 / +0.049 ns | 159 MHz | 224 / 294 / 2 |
+| VHDL | 3,575 / 46,800 | 6,150 | 5 (86,016) | 0 | +15.027 / +0.035 ns | 201 MHz | 232 / 294 / 2 |
 
-Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 225 ALMs plus its two FIFO RAMs. The worst `clk` path is outside the SpaceWire core: the example engine's register-read mux in the Verilog build, and the power-on reset into the debug core's response FIFO in the VHDL build. Quartus only works to the 50 MHz requirement, so Fmax varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
+Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 225 ALMs plus its two FIFO RAMs. The worst `clk` path is outside the SpaceWire core: the example engine's register-read mux in the Verilog build, and a path inside the debug core's EJTAG-AXI bridge (burst length into its response FIFO) in the VHDL build. Quartus only works to the 50 MHz requirement, so Fmax varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
 
 ### Libero place-and-route (PolarFire SoC, full Discovery Kit design)
 
@@ -278,8 +278,8 @@ The complete Discovery Kit example (`spw_axi_top` in the generic configuration, 
 
 | Source | Whole design 4LUT | DFF | uSRAM / LSRAM | Math | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (4LUT / DFF / LSRAM) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 4,971 / 93,516 | 3,693 | 15 / 5 | 0 | +13.126 / +0.035 ns | 173 MHz | 564 / 337 / 2 |
-| VHDL | 4,941 / 93,516 | 3,685 | 15 / 5 | 0 | +12.719 / +0.066 ns | 186 MHz | 566 / 337 / 2 |
+| Verilog | 4,989 / 93,516 | 3,694 | 15 / 5 | 0 | +13.196 / +0.036 ns | 200 MHz | 564 / 337 / 2 |
+| VHDL | 4,940 / 93,516 | 3,686 | 15 / 5 | 0 | +12.751 / +0.035 ns | 180 MHz | 566 / 337 / 2 |
 
 As on Agilex 5, the fpgacapZero debug cores are most of the area (about 3,400 LUTs); the `clk` Fmax is set by the example engine's register-read mux. Per-block numbers and the TCK timing are in [`examples/mpfs_disco_kit/README.md`](examples/mpfs_disco_kit/README.md).
 
