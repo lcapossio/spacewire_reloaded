@@ -49,6 +49,12 @@ bridge (USER4) for register/data access, two ELAs (USER1) capturing the
 SpaceWire D/S lines and the received N-Char byte, and two EIOs (USER1) mirroring
 link/self-check status.
 
+The Verilog and VHDL examples derive the core timing from the 100 MHz system
+clock and use a 100 MHz transmit clock in the fast build. The Verilog
+simulation regression drives the board top at 100 MHz with a 10 Mbit/s
+external peer and checks that the link stays in Run after 170 ns and 700 ns
+D/S gaps.
+
 ## Status LEDs
 
 | LED | Meaning |
@@ -260,12 +266,17 @@ Re-verified on 2026-11-02 after the `syncdff` `d`/`q` port rename (same
 resources and timing as with `44d1059`), on 2026-11-03 with fpgacapZero v0.5.1
 (`3e91813`), on 2026-11-04 with fpgacapZero main (`552958c`), on 2026-11-05
 with fpgacapZero main (`3f26e61`), and on 2026-11-08 with fpgacapZero main
-(`211d70a`, cores and host from the submodule), the builds listed under
-[FPGA resource usage and timing](#fpga-resource-usage-and-timing). Each time
+(`211d70a`, cores and host from the submodule). Each time
 `host_loopback_test.py` (basic, `--inject`, `--timecode`, `--eep`,
 `--loadfault`, `--stress 60` with 0 PRBS/framing errors) and
 `ela_capture_demo.py` were run on each build: 28/28 PASS. The packet counts
-below are from the earlier runs.
+below are from the earlier runs. On 2026-12-12 the core version 1.0.1
+builds listed under
+[FPGA resource usage and timing](#fpga-resource-usage-and-timing) passed the
+same seven checks each (28/28). In their `--stress 60` runs, generic Verilog
+and VHDL looped back 3,502,367 and 3,500,843 packets (about 59.5M chars), and
+fast Verilog and VHDL 35,018,423 and 35,043,281 packets (about 595M chars),
+all with ERR=0.
 
 | Check | generic Verilog (10 Mbit/s) | generic VHDL (10 Mbit/s) | fast Verilog (100 Mbit/s) | fast VHDL (100 Mbit/s) |
 | --- | --- | --- | --- | --- |
@@ -279,20 +290,20 @@ below are from the earlier runs.
 
 Whole design (SpaceWire core + loopback engine + fpgacapZero debug cores: 2 ELA,
 2 EIO, EJTAG-AXI bridge) on `xc7a100tcsg324-1` (Artix-7), Vivado 2025.2, default
-implementation strategy, fpgacapZero main (`211d70a`). The VHDL builds were
-rebuilt with it on 2026-11-08 (same resources and timing as with `3f26e61`);
-the Verilog builds are from 2026-11-05 with `3f26e61`, as none of the
-fpgacapZero files they compile changed. Post-route, all timing constraints met. Against fpgacapZero `44d1059` the same builds are
-280-610 LUTs and about 300 registers larger. The SpaceWire core and engine
-RTL is unchanged, so the growth comes from the upstream debug-core additions
-(core manager, burst readout and reset hardening).
+implementation strategy, fpgacapZero main (`211d70a`). All four builds use
+core version 1.0.1 from PR #8 and were built on 2026-12-12. Post-route, all
+timing constraints met. In the
+November 2026 builds, moving from fpgacapZero `44d1059` to `211d70a` added
+280-610 LUTs and about 300 registers with unchanged SpaceWire core and engine
+RTL; the growth came from the upstream debug-core additions (core manager,
+burst readout and reset hardening).
 
 | Build | HDL | Clocks | LUTs | Registers | BRAM | BUFG | MMCM | Setup WNS | Link rate |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| generic | Verilog | clk 100 MHz | 4434 (7.0%) | 5131 (4.0%) | 4 | 3 | 0 | +2.287 ns | ~10 Mbit/s |
-| fast | Verilog | clk 100, rxclk 150, txclk 100 MHz | 4498 (7.1%) | 5301 (4.2%) | 4 | 6 | 1 | +1.434 ns | 100 Mbit/s |
-| generic | VHDL | clk 100 MHz | 4529 (7.1%) | 5146 (4.1%) | 4 | 3 | 0 | +2.277 ns | ~10 Mbit/s |
-| fast | VHDL | clk 100, rxclk 150, txclk 100 MHz | 4623 (7.3%) | 5319 (4.2%) | 4 | 6 | 1 | +0.516 ns | 100 Mbit/s |
+| generic | Verilog | clk 100 MHz | 4432 (7.0%) | 5131 (4.0%) | 4 | 3 | 0 | +2.555 ns | ~10 Mbit/s |
+| fast | Verilog | clk 100, rxclk 150, txclk 100 MHz | 4502 (7.1%) | 5303 (4.2%) | 4 | 6 | 1 | +2.122 ns | 100 Mbit/s |
+| generic | VHDL | clk 100 MHz | 4529 (7.1%) | 5146 (4.1%) | 4 | 3 | 0 | +1.960 ns | ~10 Mbit/s |
+| fast | VHDL | clk 100, rxclk 150, txclk 100 MHz | 4621 (7.3%) | 5319 (4.2%) | 4 | 6 | 1 | +0.828 ns | 100 Mbit/s |
 
 The fast build adds the MMCM (1) and extra clock buffers for the separate
 `rxclk`/`txclk` domains and the oversampling fast RX/TX front ends. Its setup

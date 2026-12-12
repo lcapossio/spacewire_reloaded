@@ -267,7 +267,7 @@ begin
             sysfreq => 100.0e6, txclkfreq => 100.0e6,
             rximpl => RX_IMPL_T, rxchunk => RXCHUNK, tximpl => TX_IMPL_T,
             rxfifosize_bits => 11, txfifosize_bits => 11,
-            AXI_ADDR_WIDTH => 8, CORE_ID => x"53505752", VERSION => x"00010000")
+            AXI_ADDR_WIDTH => 8, CORE_ID => x"53505752", VERSION => x"00010001")
         port map (
             clk => clk, rxclk => rxclk, txclk => txclk, rst => rst,
             s_axi_awaddr => cs_awaddr, s_axi_awvalid => cs_awvalid, s_axi_awready => cs_awready,

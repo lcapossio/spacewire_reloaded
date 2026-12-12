@@ -157,7 +157,7 @@ module spw_mpfs_disco_kit_top #(
         .TXFIFOSIZE_BITS(11),
         .AXI_ADDR_WIDTH(8),
         .CORE_ID(32'h53505752),  // "SPWR"
-        .VERSION(32'h00010000)
+        .VERSION(32'h00010001)
     ) u_spw (
         .clk(clk_sys), .rxclk(rxclk), .txclk(txclk), .rst(rst),
         .s_axi_awaddr(cs_awaddr), .s_axi_awvalid(cs_awvalid), .s_axi_awready(cs_awready),

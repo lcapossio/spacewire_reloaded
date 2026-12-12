@@ -103,6 +103,7 @@ def run_icarus(
     verilog_sources: list[Path],
     test_dir: Path,
     build_dir: Path,
+    include_dirs: tuple[Path, ...] = (),
     parameters: dict[str, str | int] | None = None,
     extra_env: dict[str, str] | None = None,
     test_filter: str | None = None,
@@ -114,12 +115,13 @@ def run_icarus(
     build_dir.mkdir(parents=True, exist_ok=True)
     sim_file = build_dir / f"{top}.vvp"
     sources = [str(path) for path in verilog_sources]
+    includes = [f"-I{path}" for path in include_dirs]
     parameter_args = []
     for name, value in (parameters or {}).items():
         parameter_args.append(f"-P{top}.{name}={value}")
 
     run(
-        ["iverilog", "-g2001", "-Wall", "-o", str(sim_file), "-s", top, *parameter_args, *sources],
+        ["iverilog", "-g2001", "-Wall", "-o", str(sim_file), "-s", top, *includes, *parameter_args, *sources],
         cwd=ROOT,
     )
 

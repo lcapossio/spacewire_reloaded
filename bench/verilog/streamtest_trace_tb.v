@@ -47,7 +47,7 @@ module streamtest_trace_tb;
 
     streamtest #(
         .RESET_TIME(11'd128),
-        .DISCONNECT_TIME(8'd17),
+        .DISCONNECT_TIME(8'd0),  // derive the timeout as the VHDL bench does
         .DEFAULT_DIVCNT(8'd1),
         .TICKDIV(12),
         .RXIMPL(0),
