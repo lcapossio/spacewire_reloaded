@@ -267,8 +267,8 @@ The complete DE25-Nano example (`spw_axi_top` in the generic configuration, the 
 
 | Source | Whole design ALMs | Registers | RAM blocks (bits) | DSP | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (ALMs / registers / M20K) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 3,553 / 46,800 | 6,123 | 5 (86,016) | 0 | +13.717 / +0.024 ns | 159 MHz | 224 / 294 / 2 |
-| VHDL | 3,542 / 46,800 | 6,164 | 5 (86,016) | 0 | +14.682 / +0.035 ns | 188 MHz | 227 / 294 / 2 |
+| Verilog | 3,588 / 46,800 | 6,158 | 5 (86,016) | 0 | +13.420 / +0.044 ns | 152 MHz | 224 / 294 / 2 |
+| VHDL | 3,566 / 46,800 | 6,171 | 5 (86,016) | 0 | +14.648 / +0.033 ns | 187 MHz | 229 / 294 / 2 |
 
 Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 225 ALMs plus its two FIFO RAMs. The `clk` Fmax is set by the example engine's register-read mux, not the SpaceWire core, and since Quartus only works to the 50 MHz requirement it varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
 
@@ -278,8 +278,8 @@ The complete Discovery Kit example (`spw_axi_top` in the generic configuration, 
 
 | Source | Whole design 4LUT | DFF | uSRAM / LSRAM | Math | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (4LUT / DFF / LSRAM) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 4,922 / 93,516 | 3,677 | 15 / 5 | 0 | +12.737 / +0.036 ns | 181 MHz | 563 / 337 / 2 |
-| VHDL | 4,918 / 93,516 | 3,669 | 15 / 5 | 0 | +12.735 / +0.037 ns | 190 MHz | 568 / 337 / 2 |
+| Verilog | 4,971 / 93,516 | 3,693 | 15 / 5 | 0 | +13.126 / +0.035 ns | 173 MHz | 564 / 337 / 2 |
+| VHDL | 4,941 / 93,516 | 3,685 | 15 / 5 | 0 | +12.719 / +0.066 ns | 186 MHz | 566 / 337 / 2 |
 
 As on Agilex 5, the fpgacapZero debug cores are most of the area (about 3,400 LUTs); the `clk` Fmax is set by the example engine's register-read mux. Per-block numbers and the TCK timing are in [`examples/mpfs_disco_kit/README.md`](examples/mpfs_disco_kit/README.md).
 
