@@ -206,8 +206,8 @@ Results measured on the board are listed under [Hardware results](#hardware-resu
 
 ## FPGA resource usage and timing
 
-Test conditions (2026-11-05, fpgacapZero main `3f26e61`; unchanged with `211d70a`,
-which changes none of the fpgacapZero files this build compiles): Quartus Prime Pro
+Test conditions (2026-12-12, core version 1.0.1 from PR #8, fpgacapZero main
+`211d70a`): Quartus Prime Pro
 26.1, `A5EB013BB23BE4SR1` (DE25-Nano; device timing models Preliminary), full
 compile (synthesis, place and route, timing analysis), `clk` constrained at 50
 MHz and JTAG TCK (`altera_reserved_tck`) at 24 MHz, generic RX/TX front ends
@@ -219,19 +219,19 @@ Whole design (SpaceWire core, loopback engine, fcapz debug cores, reset logic):
 
 | Build | ALMs | Registers | RAM blocks (bits) | DSP / PLL | Pins | `clk` setup / hold slack | `clk` Fmax | TCK Fmax |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Verilog | 3,572 / 46,800 | 6,133 | 5 (86,016) | 0 / 0 | 7 | +14.007 / +0.025 ns | 167 MHz | 49.7 MHz |
-| VHDL | 3,547 / 46,800 | 6,158 | 5 (86,016) | 0 / 0 | 7 | +14.571 / +0.030 ns | 184 MHz | 49.7 MHz |
+| Verilog | 3,553 / 46,800 | 6,123 | 5 (86,016) | 0 / 0 | 7 | +13.717 / +0.024 ns | 159 MHz | 49.7 MHz |
+| VHDL | 3,542 / 46,800 | 6,164 | 5 (86,016) | 0 / 0 | 7 | +14.682 / +0.035 ns | 188 MHz | 49.7 MHz |
 
 By entity (Quartus fitter "ALMs needed"):
 
 | Entity | Verilog ALMs / registers / M20K | VHDL ALMs / registers / M20K |
 | --- | --- | --- |
-| SpaceWire core (`spw_axi_top`) | 219 / 294 / 2 | 225 / 294 / 2 |
-| Loopback engine (`spw_loopback_axi`) | 583 / 550 / 0 | 543 / 542 / 0 |
-| fcapz debug (`de25_debug`: ELA 16 x 1024, EIO, EJTAG-AXI) | 2,682 / 4,841 / 3 | 2,693 / 4,841 / 3 |
+| SpaceWire core (`spw_axi_top`) | 224 / 294 / 2 | 227 / 294 / 2 |
+| Loopback engine (`spw_loopback_axi`) | 588 / 550 / 0 | 549 / 542 / 0 |
+| fcapz debug (`de25_debug`: ELA 16 x 1024, EIO, EJTAG-AXI) | 2,658 / 4,841 / 3 | 2,681 / 4,841 / 3 |
 
 The fcapz debug cores are most of the design. The SpaceWire core itself is about
-220 ALMs plus its two RX/TX FIFO RAMs. "ALMs needed" depends on how densely the
+225 ALMs plus its two RX/TX FIFO RAMs. "ALMs needed" depends on how densely the
 fitter packs: the previous compile (fpgacapZero `552958c`) needed about 3,200
 ALMs for the debug cores with almost the same register count (4,839). Fmax is the Quartus restricted Fmax of the
 slowest corner. The critical `clk` path is the engine's register-read mux
@@ -253,11 +253,14 @@ Re-verified on 2026-11-02 after the `syncdff` `d`/`q` port rename, with the same
 resources and timing as then, on 2026-11-03 with fpgacapZero v0.5.1
 (`3e91813`), on 2026-11-04 with fpgacapZero main (`552958c`), on 2026-11-05
 with fpgacapZero main (`3f26e61`), and on 2026-11-09 with fpgacapZero main
-(`211d70a`, cores and host from the submodule), the build whose resources and timing are listed above.
-Each time `host_loopback_test.py` (basic,
+(`211d70a`, cores and host from the submodule), and on 2026-12-12 with core
+version 1.0.1 from PR #8, the builds whose resources and timing are listed
+above. Each time `host_loopback_test.py` (basic,
 `--inject`, `--timecode`, `--eep`, `--loadfault`, `--stress 60` with 0
 PRBS/framing errors) and `ela_capture_demo.py` were run on each build: 14/14
-PASS. The table below is from 2026-10-12.
+PASS. On 2026-12-12 the 60-second soak looped back 3,490,108 (Verilog) and
+3,489,263 (VHDL) packets, about 59.3M characters each, with 0 errors. The
+table below is from 2026-10-12.
 
 | Check | Result |
 | --- | --- |

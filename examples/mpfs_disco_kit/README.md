@@ -267,8 +267,8 @@ DE25-Nano):
 Full design (`spw_axi_top`, the `spw_loopback_axi` engine, the fcapz debug
 cores and the reset logic, with I/O), Libero SoC 2025.2 (Synplify Pro
 synthesis), `MPFS095T-1FCSG325E` (speed grade -1, core voltage 1.0 V, extended
-temperature range), built on 2026-12-06 from the core in PR #8 with
-fpgacapZero main (`211d70a`).
+temperature range), built on 2026-12-12 from core version 1.0.1
+(PR #8) with fpgacapZero main (`211d70a`).
 `clk` is constrained at 50 MHz and JTAG TCK at 6 MHz; the design is fully
 constrained (the TCK/`clk` crossings are bounded, see below). Slack is the
 worst case over SmartTime's three multi-corner conditions (`slow_lv_ht`,
@@ -278,25 +278,25 @@ register-to-register setup slack (`1 / (20 ns - slack)`, slowest corner).
 
 | Source | 4LUT | DFF | uSRAM | LSRAM | Math | Globals | `clk` setup / hold slack @ 50 MHz | TCK setup / hold slack @ 6 MHz | `clk` Fmax |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 4,936 / 93,516 | 3,677 | 15 | 5 | 0 | 2 | +13.137 / +0.074 ns | +14.005 / +0.051 ns | 174 MHz |
-| VHDL | 4,925 / 93,516 | 3,669 | 15 | 5 | 0 | 2 | +12.739 / +0.066 ns | +13.953 / +0.069 ns | 187 MHz |
+| Verilog | 4,922 / 93,516 | 3,677 | 15 | 5 | 0 | 2 | +12.737 / +0.036 ns | +13.772 / +0.076 ns | 181 MHz |
+| VHDL | 4,918 / 93,516 | 3,669 | 15 | 5 | 0 | 2 | +12.735 / +0.037 ns | +14.066 / +0.075 ns | 190 MHz |
 
 Per block (from Libero's hierarchical resource report, LUT and DFF include
 the RAM interface logic):
 
 | Block | Verilog 4LUT / DFF / uSRAM / LSRAM | VHDL 4LUT / DFF / uSRAM / LSRAM |
 | --- | ---: | ---: |
-| `u_spw` (`spw_axi_top`, generic configuration) | 572 / 337 / 0 / 2 | 574 / 337 / 0 / 2 |
-| `u_engine` (`spw_loopback_axi`) | 935 / 549 / 1 / 0 | 910 / 541 / 1 / 0 |
-| `u_debug` (fcapz ELA, EIO, EJTAG-AXI, `UJTAG` decode) | 3,420 / 2,781 / 14 / 3 | 3,432 / 2,781 / 14 / 3 |
+| `u_spw` (`spw_axi_top`, generic configuration) | 563 / 337 / 0 / 2 | 568 / 337 / 0 / 2 |
+| `u_engine` (`spw_loopback_axi`) | 932 / 549 / 1 / 0 | 915 / 541 / 1 / 0 |
+| `u_debug` (fcapz ELA, EIO, EJTAG-AXI, `UJTAG` decode) | 3,418 / 2,781 / 14 / 3 | 3,426 / 2,781 / 14 / 3 |
 | top-level reset and I/O (plus the `INIT` block) | 9 / 10 / 0 / 0 | 9 / 10 / 0 / 0 |
 
 As on the other boards, most of the area is the debug infrastructure; the
-SpaceWire core is about 570 LUTs plus its two FIFO RAMs (LSRAM). The setup
+SpaceWire core is about 565 LUTs plus its two FIFO RAMs (LSRAM). The setup
 slack per clock in the first table is set by the bounded TCK/`clk` crossings
 (16 ns budget), not by logic inside one domain; inside `clk` the worst path is
 the engine's register-read mux. Libero closes timing to the 50 MHz
-requirement only, so Fmax varies between builds (174 and 187 MHz here).
+requirement only, so Fmax varies between builds (181 and 190 MHz here).
 
 **Clock-domain crossings.** The fcapz cores cross between TCK and `clk`
 through synchronizers and Gray-pointer async FIFOs. `mpfs_disco_kit.sdc`
@@ -316,9 +316,10 @@ main (`211d70a`, cores and host installed from the submodule) and Libero SoC
 `host_loopback_test.py` run programs the board first (`build.py
 --program-only`); `ela_capture_demo.py` runs straight after the soak, without
 reprogramming. The Verilog and VHDL builds gave the same results: all 14 runs
-passed (7 per build). The 2026-12-06 builds listed above passed all seven
-checks again per HDL, including the 60-second PRBS soak with 0 errors. The
-table lists the 2026-11-09 measurements.
+passed (7 per build). On 2026-12-12 the core version 1.0.1 builds listed
+above passed all seven checks again per HDL (14/14). Their 60-second soaks
+looped back 3,482,179 (Verilog) and 3,482,170 (VHDL) packets, about 59.2M
+characters each, with 0 errors. The table lists the 2026-11-09 measurements.
 
 | Check | Result |
 | --- | --- |
