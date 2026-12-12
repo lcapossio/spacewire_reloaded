@@ -88,7 +88,7 @@ The AXI-Lite control/status block uses 32-bit little-endian registers in a 64-by
 | Offset | Name | Access | Reset | Description |
 | --- | --- | --- | --- | --- |
 | `0x00` | `CORE_ID` | RO | `0x53505752` | Core identifier, ASCII `SPWR`. |
-| `0x04` | `VERSION` | RO | `0x00010000` | Core version. |
+| `0x04` | `VERSION` | RO | `0x00010001` | Core version. |
 | `0x08` | `CONTROL` | RW | `0x00000000` | Link control bits. |
 | `0x0C` | `STATUS` | RO | live | Link, FIFO, TimeCode, and error status. |
 | `0x10` | `TXDIVCNT` | RW | `0x00000000` | Run-state transmit divider, low byte only. The transmitted bit rate is the active TX clock divided by `TXDIVCNT + 1`. Startup uses the derived 10 Mbit/s divider instead. |

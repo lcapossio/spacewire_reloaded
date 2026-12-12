@@ -14,7 +14,7 @@ entity spw_axi_lite_regs is
     generic (
         ADDR_WIDTH: integer := 8;
         CORE_ID:    std_logic_vector(31 downto 0) := x"53505752";
-        VERSION:    std_logic_vector(31 downto 0) := x"00010000"
+        VERSION:    std_logic_vector(31 downto 0) := x"00010001"
     );
     port (
         clk:            in  std_logic;
