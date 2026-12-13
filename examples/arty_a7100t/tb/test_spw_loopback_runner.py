@@ -72,6 +72,7 @@ AXIL_FAULTS = {
     "ver":  {"ERR_RD_ADDR": 0x04, "ERR_SKIP": 0},   # first VERSION read
     "ctrl": {"ERR_WR_ADDR": 0x08, "ERR_SKIP": 1},   # first CONTROL=6 write
     "stat": {"ERR_RD_ADDR": 0x0C, "ERR_SKIP": 40},  # a STATUS poll after bring-up
+    "tcrx": {"ERR_RD_ADDR": 0x18, "ERR_SKIP": 40},  # a TIMECODE_RX mirror read
 }
 
 

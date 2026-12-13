@@ -167,11 +167,11 @@ slow slave, then request a soft reset at every clock offset across bring-up and
 across the STATUS poll loop (97 soft resets). Each restart must begin from an
 idle bus and read `CORE_ID` and `VERSION` exactly once.
 
-A third set (`tb/spw_loopback_resp_cocotb.py`, 1 test run in 4 builds) has
+A third set (`tb/spw_loopback_resp_cocotb.py`, 1 test run in 5 builds) has
 the shim answer one engine transfer with `SLVERR`, with read data replaced by
 `0xDEADBEEF`. The failed transfer is the `CORE_ID` read, the `VERSION` read
-or the `CONTROL` write of the first bring-up, or a `STATUS` poll after
-bring-up. Each time `STATUS[7]` must rise and the bad data must never reach
+or the `CONTROL` write of the first bring-up, or a `STATUS` poll or
+`TIMECODE_RX` read after bring-up. Each time `STATUS[7]` must rise and the bad data must never reach
 the engine's copies of the core registers. A failure during bring-up must
 hold `bringup_done` at 0 so the self-check never starts, and a later one must
 leave bring-up and the self-check alone. A soft reset must then clear the

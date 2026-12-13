@@ -12,9 +12,10 @@ together with the matching ERR_* generics:
   the first bring-up fails. STATUS[7] (axil_err) must rise, bring-up must not
   complete, the self-check must not start, and the poison must not reach
   SPW_COREID / SPW_VERSION. A soft reset must then bring the link up cleanly.
-- stat: a STATUS poll after bring-up fails. STATUS[7] must rise while
-  bringup_done stays set, SPW_STATUS must keep a good value, and the self-check
-  must still pass. A soft reset clears the flag.
+- stat, tcrx: a STATUS poll or a TIMECODE_RX mirror read after bring-up
+  fails. STATUS[7] must rise while bringup_done stays set, the engine's copy
+  must keep a good value, and the self-check must still pass. A soft reset
+  clears the flag.
 """
 
 import os
@@ -86,13 +87,13 @@ async def recover(dut, mon):
 async def test_error_response(dut):
     """One SLVERR response from spw_axi_top is flagged, never cached, and
     (before bring-up completes) holds bring-up back until a soft reset."""
-    assert FAULT in ("id", "ver", "ctrl", "stat"), f"SPW_AXIL_FAULT={FAULT!r}"
+    assert FAULT in ("id", "ver", "ctrl", "stat", "tcrx"), f"SPW_AXIL_FAULT={FAULT!r}"
     mon = await start(dut)
     watch = PoisonWatch(dut)
     cocotb.start_soon(watch.run())
     st = await poll_until(dut, STATUS, ST_AXIL_ERR)
 
-    if FAULT == "stat":
+    if FAULT in ("stat", "tcrx"):
         # The fault lands after bring-up: only the flag records it.
         assert st & ST_BRINGUP_DONE, f"bring-up undone by a late fault (STATUS={st:#x})"
         st = await poll_until(dut, STATUS, ST_SELFTEST_DONE)
