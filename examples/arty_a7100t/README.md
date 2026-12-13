@@ -306,8 +306,8 @@ below are from the earlier runs. On 2026-12-13 the builds listed under
 same seven checks each (28/28). In their basic check, the engine read the
 core `VERSION` (core offset `0x04`) over AXI-Lite during bring-up, and the host
 read it from engine offset `0x3C`: `0x00010001` (1.0.1) on all four. In their `--stress 60` runs, generic Verilog and VHDL looped back
-3,497,235 and 3,499,463 packets (about 59.5M chars), and fast Verilog and VHDL
-34,986,752 and 34,995,227 packets (about 595M chars), all with ERR=0.
+3,497,256 and 3,499,289 packets (about 59.5M chars), and fast Verilog and VHDL
+34,978,207 and 34,967,917 packets (about 595M chars), all with ERR=0.
 
 | Check | generic Verilog (10 Mbit/s) | generic VHDL (10 Mbit/s) | fast Verilog (100 Mbit/s) | fast VHDL (100 Mbit/s) |
 | --- | --- | --- | --- | --- |
@@ -331,10 +331,10 @@ burst readout and reset hardening).
 
 | Build | HDL | Clocks | LUTs | Registers | BRAM | BUFG | MMCM | Setup WNS | Link rate |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| generic | Verilog | clk 100 MHz | 4428 (7.0%) | 5147 (4.1%) | 4 | 3 | 0 | +1.981 ns | ~10 Mbit/s |
-| fast | Verilog | clk 100, rxclk 150, txclk 100 MHz | 4507 (7.1%) | 5319 (4.2%) | 4 | 6 | 1 | +0.673 ns | 100 Mbit/s |
-| generic | VHDL | clk 100 MHz | 4526 (7.1%) | 5162 (4.1%) | 4 | 3 | 0 | +2.112 ns | ~10 Mbit/s |
-| fast | VHDL | clk 100, rxclk 150, txclk 100 MHz | 4633 (7.3%) | 5335 (4.2%) | 4 | 6 | 1 | +1.418 ns | 100 Mbit/s |
+| generic | Verilog | clk 100 MHz | 4438 (7.0%) | 5147 (4.1%) | 4 | 3 | 0 | +1.661 ns | ~10 Mbit/s |
+| fast | Verilog | clk 100, rxclk 150, txclk 100 MHz | 4508 (7.1%) | 5319 (4.2%) | 4 | 6 | 1 | +0.992 ns | 100 Mbit/s |
+| generic | VHDL | clk 100 MHz | 4526 (7.1%) | 5162 (4.1%) | 4 | 3 | 0 | +1.839 ns | ~10 Mbit/s |
+| fast | VHDL | clk 100, rxclk 150, txclk 100 MHz | 4621 (7.3%) | 5335 (4.2%) | 4 | 6 | 1 | +1.723 ns | 100 Mbit/s |
 
 The fast build adds the MMCM (1) and extra clock buffers for the separate
 `rxclk`/`txclk` domains and the oversampling fast RX/TX front ends. Its setup

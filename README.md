@@ -278,8 +278,8 @@ The complete Discovery Kit example (`spw_axi_top` in the generic configuration, 
 
 | Source | Whole design 4LUT | DFF | uSRAM / LSRAM | Math | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (4LUT / DFF / LSRAM) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 4,989 / 93,516 | 3,694 | 15 / 5 | 0 | +13.196 / +0.036 ns | 200 MHz | 564 / 337 / 2 |
-| VHDL | 4,940 / 93,516 | 3,686 | 15 / 5 | 0 | +12.751 / +0.035 ns | 180 MHz | 566 / 337 / 2 |
+| Verilog | 4,944 / 93,516 | 3,694 | 15 / 5 | 0 | +13.109 / +0.066 ns | 186 MHz | 562 / 337 / 2 |
+| VHDL | 4,939 / 93,516 | 3,686 | 15 / 5 | 0 | +12.750 / +0.068 ns | 190 MHz | 566 / 337 / 2 |
 
 As on Agilex 5, the fpgacapZero debug cores are most of the area (about 3,400 LUTs); the `clk` Fmax is set by the example engine's register-read mux. Per-block numbers and the TCK timing are in [`examples/mpfs_disco_kit/README.md`](examples/mpfs_disco_kit/README.md).
 

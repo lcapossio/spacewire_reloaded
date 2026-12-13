@@ -278,17 +278,17 @@ register-to-register setup slack (`1 / (20 ns - slack)`, slowest corner).
 
 | Source | 4LUT | DFF | uSRAM | LSRAM | Math | Globals | `clk` setup / hold slack @ 50 MHz | TCK setup / hold slack @ 6 MHz | `clk` Fmax |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 4,989 / 93,516 | 3,694 | 15 | 5 | 0 | 2 | +13.196 / +0.036 ns | +13.822 / +0.069 ns | 200 MHz |
-| VHDL | 4,940 / 93,516 | 3,686 | 15 | 5 | 0 | 2 | +12.751 / +0.035 ns | +13.601 / +0.068 ns | 180 MHz |
+| Verilog | 4,944 / 93,516 | 3,694 | 15 | 5 | 0 | 2 | +13.109 / +0.066 ns | +13.747 / +0.068 ns | 186 MHz |
+| VHDL | 4,939 / 93,516 | 3,686 | 15 | 5 | 0 | 2 | +12.750 / +0.068 ns | +13.920 / +0.072 ns | 190 MHz |
 
 Per block (from Libero's hierarchical resource report, LUT and DFF include
 the RAM interface logic):
 
 | Block | Verilog 4LUT / DFF / uSRAM / LSRAM | VHDL 4LUT / DFF / uSRAM / LSRAM |
 | --- | ---: | ---: |
-| `u_spw` (`spw_axi_top`, generic configuration) | 564 / 337 / 0 / 2 | 566 / 337 / 0 / 2 |
-| `u_engine` (`spw_loopback_axi`) | 987 / 566 / 1 / 0 | 939 / 558 / 1 / 0 |
-| `u_debug` (fcapz ELA, EIO, EJTAG-AXI, `UJTAG` decode) | 3,429 / 2,781 / 14 / 3 | 3,426 / 2,781 / 14 / 3 |
+| `u_spw` (`spw_axi_top`, generic configuration) | 562 / 337 / 0 / 2 | 566 / 337 / 0 / 2 |
+| `u_engine` (`spw_loopback_axi`) | 948 / 566 / 1 / 0 | 939 / 558 / 1 / 0 |
+| `u_debug` (fcapz ELA, EIO, EJTAG-AXI, `UJTAG` decode) | 3,425 / 2,781 / 14 / 3 | 3,425 / 2,781 / 14 / 3 |
 | top-level reset and I/O (plus the `INIT` block) | 9 / 10 / 0 / 0 | 9 / 10 / 0 / 0 |
 
 As on the other boards, most of the area is the debug infrastructure; the
@@ -296,7 +296,7 @@ SpaceWire core is about 565 LUTs plus its two FIFO RAMs (LSRAM). The setup
 slack per clock in the first table is set by the bounded TCK/`clk` crossings
 (16 ns budget), not by logic inside one domain; inside `clk` the worst path is
 the engine's register-read mux. Libero closes timing to the 50 MHz
-requirement only, so Fmax varies between builds (200 and 180 MHz here).
+requirement only, so Fmax varies between builds (186 and 190 MHz here).
 
 **Clock-domain crossings.** The fcapz cores cross between TCK and `clk`
 through synchronizers and Gray-pointer async FIFOs. `mpfs_disco_kit.sdc`
@@ -319,7 +319,7 @@ reprogramming. The Verilog and VHDL builds gave the same results: all 14 runs
 passed (7 per build). On 2026-12-13 the builds listed above passed all
 seven checks again per HDL (14/14). Their basic check also read the core
 `VERSION` back over AXI-Lite: `0x00010001` (1.0.1) in both HDLs. Their
-60-second soaks looped back 3,482,148 (Verilog) and 3,482,125 (VHDL) packets,
+60-second soaks looped back 3,482,135 (Verilog) and 3,482,127 (VHDL) packets,
 about 59.2M characters each, with 0 errors. The table lists the 2026-11-09 measurements.
 
 | Check | Result |

@@ -262,7 +262,7 @@ and timing are listed above. Each time `host_loopback_test.py` (basic,
 PRBS/framing errors) and `ela_capture_demo.py` were run on each build: 14/14
 PASS. Since 2026-12-13 the basic check also reads the core `VERSION` back
 over AXI-Lite; both builds returned `0x00010001` (1.0.1). That day the
-60-second soak looped back 3,489,399 (Verilog) and 3,489,034 (VHDL) packets,
+60-second soak looped back 3,489,030 (Verilog) and 3,489,598 (VHDL) packets,
 about 59.3M characters each, with 0 errors. The table below is from
 2026-10-12.
 
