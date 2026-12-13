@@ -215,6 +215,8 @@ def run(args) -> int:
     rx_data = [g & 0xFF for g in got[:-1]]
     expect(rx_data == payload, f"data-mover loopback payload {rx_data} == {payload}")
     expect((got[-1] & (1 << 8)) and not (got[-1] & (1 << 9)), "data-mover EOP terminal beat")
+    # before the EIO step: on the USB-Blaster it replaces the JTAG transport
+    expect_bus_clean(axi)
 
     # --- EIO status mirror (Arty: USER1 manager slot 2; DE25: vJTAG instance 3) ---
     try:
@@ -235,7 +237,6 @@ def run(args) -> int:
     except Exception as exc:  # EIO is a secondary surface; don't fail the run on it
         print(f"  note: EIO read skipped ({exc})")
 
-    expect_bus_clean(axi)
     print("\nRESULT: PASS - SpaceWire loopback verified over fcapz/JTAG")
     return 0
 
