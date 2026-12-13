@@ -65,6 +65,15 @@ VHDL_RTL = [
 # slave as-is, 3 a slow slave that delays every handshake.
 STALL_CYCLES = (0, 3)
 
+# Engine error-response regression: one SLVERR from the core, injected by the
+# shim (see spw_loopback_resp_cocotb.py). scenario -> shim generics.
+AXIL_FAULTS = {
+    "id":   {"ERR_RD_ADDR": 0x00, "ERR_SKIP": 0},   # first CORE_ID read
+    "ver":  {"ERR_RD_ADDR": 0x04, "ERR_SKIP": 0},   # first VERSION read
+    "ctrl": {"ERR_WR_ADDR": 0x08, "ERR_SKIP": 1},   # first CONTROL=6 write
+    "stat": {"ERR_RD_ADDR": 0x0C, "ERR_SKIP": 40},  # a STATUS poll after bring-up
+}
+
 
 def test_spw_arty_loopback_verilog():
     test_dir = Path(__file__).resolve().parent
@@ -89,6 +98,21 @@ def test_spw_arty_loopback_stall_verilog(stall):
         parameters={"STALL": stall},
         test_dir=test_dir,
         build_dir=ROOT / "build" / "cocotb" / f"spw_arty_loopback_stall{stall}_verilog",
+    )
+
+
+@pytest.mark.parametrize("fault", AXIL_FAULTS)
+def test_spw_arty_loopback_resp_verilog(fault):
+    test_dir = Path(__file__).resolve().parent
+    run_icarus(
+        top="spw_loopback_sim_top",
+        test_module="spw_loopback_resp_cocotb",
+        verilog_sources=[*(ROOT / p for p in RTL), test_dir / "axil_stall_shim.v",
+                         test_dir / "spw_loopback_sim_top.v"],
+        parameters=AXIL_FAULTS[fault],
+        extra_env={"SPW_AXIL_FAULT": fault},
+        test_dir=test_dir,
+        build_dir=ROOT / "build" / "cocotb" / f"spw_arty_loopback_resp_{fault}_verilog",
     )
 
 
@@ -140,4 +164,22 @@ def test_spw_arty_loopback_stall_vhdl(stall):
         generics={"STALL": stall},
         test_dir=test_dir,
         build_dir=ROOT / "build" / "cocotb" / f"spw_arty_loopback_stall{stall}_vhdl",
+    )
+
+
+@pytest.mark.skipif(
+    os.environ.get("SPW_RUN_VHDL_COCOTB") != "1",
+    reason="VHDL cocotb tests are enabled by build.py test --hdl vhdl/all",
+)
+@pytest.mark.parametrize("fault", AXIL_FAULTS)
+def test_spw_arty_loopback_resp_vhdl(fault):
+    test_dir = Path(__file__).resolve().parent
+    run_ghdl(
+        top="spw_loopback_sim_top",
+        test_module="spw_loopback_resp_cocotb",
+        vhdl_sources=[ROOT / p for p in VHDL_RTL],
+        generics=AXIL_FAULTS[fault],
+        extra_env={"SPW_AXIL_FAULT": fault},
+        test_dir=test_dir,
+        build_dir=ROOT / "build" / "cocotb" / f"spw_arty_loopback_resp_{fault}_vhdl",
     )

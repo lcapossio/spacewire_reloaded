@@ -12,6 +12,12 @@
 -- a compliant master must keep its request stable until the handshake.
 -- STALL = 0 is a plain pass-through.
 --
+-- Error injection (one-shot): with ERR_RD_ADDR >= 0, the (ERR_SKIP+1)-th read
+-- of that core address since reset is answered SLVERR with RDATA poisoned to
+-- 0xDEADBEEF; with ERR_WR_ADDR >= 0, the (ERR_SKIP+1)-th write to that address
+-- gets BRESP SLVERR (the write still reaches the core). Every other response
+-- passes through, so a soft reset after the fault sees a healthy core.
+--
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -19,7 +25,10 @@ use ieee.numeric_std.all;
 
 entity axil_stall_shim is
     generic (
-        STALL: natural := 0
+        STALL:       natural := 0;
+        ERR_RD_ADDR: integer := -1;  -- core read address to fail once (-1: none)
+        ERR_WR_ADDR: integer := -1;  -- core write address to fail once (-1: none)
+        ERR_SKIP:    natural := 0    -- matching transfers to pass before the fault
     );
     port (
         clk:       in  std_logic;
@@ -83,6 +92,12 @@ architecture sim of axil_stall_shim is
     signal aw_open, w_open, b_open, ar_open, r_open: std_logic;
     signal m_awready_i, m_wready_i, m_bvalid_i, m_arready_i, m_rvalid_i: std_logic;
 
+    -- Error injection: address of the transfer in flight, and how many
+    -- matching transfers have completed (saturates once the fault is spent).
+    signal ar_q, aw_q: std_logic_vector(7 downto 0);
+    signal rd_seen, wr_seen: natural range 0 to 65535;
+    signal rd_match, wr_match, rd_hit, wr_hit: std_logic;
+
 begin
 
     aw_open <= '1' when aw_cnt >= N_AW else '0';
@@ -98,14 +113,19 @@ begin
     s_wstrb     <= m_wstrb;
     s_wvalid    <= m_wvalid and w_open;
     m_wready_i  <= s_wready and w_open;
-    m_bresp     <= s_bresp;
+    m_bresp     <= "10" when wr_hit = '1' else s_bresp;
     m_bvalid_i  <= s_bvalid and b_open;
     s_bready    <= m_bready and b_open;
     s_araddr    <= m_araddr;
     s_arvalid   <= m_arvalid and ar_open;
     m_arready_i <= s_arready and ar_open;
-    m_rdata     <= s_rdata;
-    m_rresp     <= s_rresp;
+    m_rdata     <= x"DEADBEEF" when rd_hit = '1' else s_rdata;
+    m_rresp     <= "10" when rd_hit = '1' else s_rresp;
+
+    rd_match <= '1' when ERR_RD_ADDR >= 0 and to_integer(unsigned(ar_q)) = ERR_RD_ADDR else '0';
+    wr_match <= '1' when ERR_WR_ADDR >= 0 and to_integer(unsigned(aw_q)) = ERR_WR_ADDR else '0';
+    rd_hit   <= '1' when rd_match = '1' and rd_seen = ERR_SKIP else '0';
+    wr_hit   <= '1' when wr_match = '1' and wr_seen = ERR_SKIP else '0';
     m_rvalid_i  <= s_rvalid and r_open;
     s_rready    <= m_rready and r_open;
 
@@ -121,7 +141,19 @@ begin
         if rising_edge(clk) then
             if rst = '1' then
                 aw_cnt <= 0; w_cnt <= 0; b_cnt <= 0; ar_cnt <= 0; r_cnt <= 0;
+                ar_q <= (others => '0'); aw_q <= (others => '0');
+                rd_seen <= 0; wr_seen <= 0;
             else
+                if m_arvalid = '1' and m_arready_i = '1' then ar_q <= m_araddr; end if;
+                if m_awvalid = '1' and m_awready_i = '1' then aw_q <= m_awaddr; end if;
+                if m_rvalid_i = '1' and m_rready = '1' and rd_match = '1' and
+                   rd_seen <= ERR_SKIP then
+                    rd_seen <= rd_seen + 1;
+                end if;
+                if m_bvalid_i = '1' and m_bready = '1' and wr_match = '1' and
+                   wr_seen <= ERR_SKIP then
+                    wr_seen <= wr_seen + 1;
+                end if;
                 if m_awvalid = '1' and m_awready_i = '1' then
                     aw_cnt <= 0;
                 elsif m_awvalid = '1' and aw_open = '0' then

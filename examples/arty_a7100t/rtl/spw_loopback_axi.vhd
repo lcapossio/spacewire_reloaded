@@ -134,6 +134,9 @@ architecture rtl of spw_loopback_axi is
     signal spw_version_r: std_logic_vector(31 downto 0);
     signal spw_status_r: std_logic_vector(31 downto 0);
     signal bringup_done_r: std_logic;
+    signal axil_err_r:     std_logic;   -- sticky: a transfer got a non-OKAY response
+    signal rd_ok:          std_logic;   -- RRESP is OKAY
+    signal wr_ok:          std_logic;   -- BRESP is OKAY
     signal errclr_pending: std_logic;   -- clear sticky spw errors once link is up
     signal spw_tc_rx_r:    std_logic_vector(31 downto 0); -- mirror of TIMECODE_RX
     signal tc_send_value:  std_logic_vector(7 downto 0);  -- time-code to send
@@ -222,6 +225,7 @@ architecture rtl of spw_loopback_axi is
     function status_word(
         spw_status: std_logic_vector(31 downto 0);
         bringup:    std_logic;
+        axil_err:   std_logic;
         rxne:       std_logic;
         txrdy:      std_logic;
         st_pass:    std_logic;
@@ -238,6 +242,7 @@ architecture rtl of spw_loopback_axi is
         v(4) := txrdy;
         v(5) := rxne;
         v(6) := bringup;
+        v(7) := axil_err;
         v(11 downto 8) := spw_status(11 downto 8);
         return v;
     end function;
@@ -255,7 +260,7 @@ architecture rtl of spw_loopback_axi is
                 when x"04" => rd := EXAMPLE_VER;
                 when x"08" => rd := scratch_r;
                 when x"0C" => rd := (0 => selftest_en_r, 3 => selftest_loop_r, others => '0');
-                when x"10" => rd := status_word(spw_status_r, bringup_done_r,
+                when x"10" => rd := status_word(spw_status_r, bringup_done_r, axil_err_r,
                                     not rxfifo_empty, not dm_tx_pending,
                                     selftest_pass_r, selftest_done_r,
                                     selftest_busy_r, link_running_i);
@@ -282,6 +287,8 @@ architecture rtl of spw_loopback_axi is
 
 begin
 
+    rd_ok <= '1' when m_axil_rresp = "00" else '0';
+    wr_ok <= '1' when m_axil_bresp = "00" else '0';
     soft_reset_go <= '1' when (soft_reset_pulse = '1' or soft_reset_pending = '1')
                               and mstate = M_STAT_AR else '0';
 
@@ -337,6 +344,7 @@ begin
                 spw_coreid_r <= (others => '0'); spw_status_r <= (others => '0');
                 spw_version_r <= (others => '0');
                 bringup_done_r <= '0';
+                axil_err_r <= '0';
                 errclr_pending <= '0';
                 spw_tc_rx_r <= (others => '0');
                 tc_send_pending <= '0';
@@ -345,6 +353,7 @@ begin
                 case mstate is
                     when M_RST =>
                         errclr_pending <= '1';  -- clear sticky errors once link is up
+                        axil_err_r     <= '0';  -- each bring-up starts fault-free
                         -- assert spw core reset first: flushes the core RX FIFO
                         -- and AXIS bridges so a recovery after a mid-stream error
                         -- starts from a clean datapath (no stale N-Chars).
@@ -421,7 +430,7 @@ begin
                         end if;
                     when M_ID_R =>
                         if m_axil_rvalid = '1' then
-                            spw_coreid_r <= m_axil_rdata;
+                            if rd_ok = '1' then spw_coreid_r <= m_axil_rdata; end if;
                             araddr_m     <= SPW_REG_VERSION;
                             arvalid_m    <= '1';
                             mstate       <= M_VER_R;  -- rready stays high
@@ -429,7 +438,7 @@ begin
                     when M_VER_R =>
                         if m_axil_arready = '1' then arvalid_m <= '0'; end if;
                         if m_axil_rvalid = '1' then
-                            spw_version_r <= m_axil_rdata;
+                            if rd_ok = '1' then spw_version_r <= m_axil_rdata; end if;
                             rready_m      <= '0';
                             mstate        <= M_STAT_AR;
                         end if;
@@ -441,10 +450,14 @@ begin
                     when M_STAT_R =>
                         if m_axil_arready = '1' then arvalid_m <= '0'; end if;
                         if m_axil_rvalid = '1' then
-                            spw_status_r   <= m_axil_rdata;
                             rready_m       <= '0';
-                            bringup_done_r <= '1';
-                            if (m_axil_rdata(2) = '1') and (errclr_pending = '1') then
+                            if rd_ok = '1' then
+                                spw_status_r <= m_axil_rdata;
+                                -- done only if no transfer of this bring-up failed
+                                if axil_err_r = '0' then bringup_done_r <= '1'; end if;
+                            end if;
+                            if (rd_ok = '1') and (m_axil_rdata(2) = '1') and
+                               (errclr_pending = '1') then
                                 -- link up after (re)bring-up: W1C-clear sticky errors once
                                 errclr_pending <= '0';
                                 awaddr_m  <= SPW_REG_ERROR;
@@ -503,13 +516,18 @@ begin
                     when M_TCRX_R =>
                         if m_axil_arready = '1' then arvalid_m <= '0'; end if;
                         if m_axil_rvalid = '1' then
-                            spw_tc_rx_r <= m_axil_rdata;
+                            if rd_ok = '1' then spw_tc_rx_r <= m_axil_rdata; end if;
                             rready_m    <= '0';
                             mstate      <= M_STAT_AR;
                         end if;
                     when others =>
                         mstate <= M_RST;
                 end case;
+                -- Any error response marks the bus faulty (sticky until M_RST).
+                if (m_axil_rvalid = '1' and rready_m = '1' and rd_ok = '0') or
+                   (m_axil_bvalid = '1' and bready_m = '1' and wr_ok = '0') then
+                    axil_err_r <= '1';
+                end if;
                 -- Latch a host time-code send request (pulse from the W FSM).
                 if tc_send_push = '1' then
                     tc_send_pending <= '1';

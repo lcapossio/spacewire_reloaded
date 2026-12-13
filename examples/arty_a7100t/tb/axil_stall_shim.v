@@ -10,12 +10,21 @@
  * stalled channel keeps READY (and, toward the master, R/B VALID) low, which
  * is legal slave behaviour, so a compliant master must keep its request
  * stable until the handshake. STALL = 0 is a plain pass-through.
+ *
+ * Error injection (one-shot): with ERR_RD_ADDR >= 0, the (ERR_SKIP+1)-th read
+ * of that core address since reset is answered SLVERR with RDATA poisoned to
+ * 0xDEADBEEF; with ERR_WR_ADDR >= 0, the (ERR_SKIP+1)-th write to that address
+ * gets BRESP SLVERR (the write still reaches the core). Every other response
+ * passes through, so a soft reset after the fault sees a healthy core.
  */
 
 `timescale 1ns/1ps
 
 module axil_stall_shim #(
-    parameter integer STALL = 0
+    parameter integer STALL       = 0,
+    parameter integer ERR_RD_ADDR = -1,   // core read address to fail once (-1: none)
+    parameter integer ERR_WR_ADDR = -1,   // core write address to fail once (-1: none)
+    parameter integer ERR_SKIP    = 0     // matching transfers to pass before the fault
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -72,6 +81,13 @@ module axil_stall_shim #(
     wire ar_open = (ar_cnt >= N_AR);
     wire r_open  = (r_cnt  >= N_R);
 
+    // Error injection: address of the transfer in flight, and how many
+    // matching transfers have completed (saturates once the fault is spent).
+    reg [7:0]  ar_q, aw_q;
+    reg [15:0] rd_seen, wr_seen;
+    wire rd_hit = (ERR_RD_ADDR >= 0) && (ar_q == ERR_RD_ADDR) && (rd_seen == ERR_SKIP);
+    wire wr_hit = (ERR_WR_ADDR >= 0) && (aw_q == ERR_WR_ADDR) && (wr_seen == ERR_SKIP);
+
     assign s_awaddr  = m_awaddr;
     assign s_awvalid = m_awvalid && aw_open;
     assign m_awready = s_awready && aw_open;
@@ -79,14 +95,14 @@ module axil_stall_shim #(
     assign s_wstrb   = m_wstrb;
     assign s_wvalid  = m_wvalid && w_open;
     assign m_wready  = s_wready && w_open;
-    assign m_bresp   = s_bresp;
+    assign m_bresp   = wr_hit ? 2'b10 : s_bresp;
     assign m_bvalid  = s_bvalid && b_open;
     assign s_bready  = m_bready && b_open;
     assign s_araddr  = m_araddr;
     assign s_arvalid = m_arvalid && ar_open;
     assign m_arready = s_arready && ar_open;
-    assign m_rdata   = s_rdata;
-    assign m_rresp   = s_rresp;
+    assign m_rdata   = rd_hit ? 32'hDEADBEEF : s_rdata;
+    assign m_rresp   = rd_hit ? 2'b10 : s_rresp;
     assign m_rvalid  = s_rvalid && r_open;
     assign s_rready  = m_rready && r_open;
 
@@ -95,7 +111,16 @@ module axil_stall_shim #(
         if (rst) begin
             aw_cnt <= 8'd0; w_cnt <= 8'd0; b_cnt <= 8'd0;
             ar_cnt <= 8'd0; r_cnt <= 8'd0;
+            ar_q <= 8'd0; aw_q <= 8'd0; rd_seen <= 16'd0; wr_seen <= 16'd0;
         end else begin
+            if (m_arvalid && m_arready) ar_q <= m_araddr;
+            if (m_awvalid && m_awready) aw_q <= m_awaddr;
+            if (m_rvalid && m_rready && (ERR_RD_ADDR >= 0) && (ar_q == ERR_RD_ADDR) &&
+                (rd_seen <= ERR_SKIP))
+                rd_seen <= rd_seen + 16'd1;
+            if (m_bvalid && m_bready && (ERR_WR_ADDR >= 0) && (aw_q == ERR_WR_ADDR) &&
+                (wr_seen <= ERR_SKIP))
+                wr_seen <= wr_seen + 16'd1;
             if (m_awvalid && m_awready)  aw_cnt <= 8'd0;
             else if (m_awvalid && !aw_open) aw_cnt <= aw_cnt + 8'd1;
             if (m_wvalid && m_wready)    w_cnt <= 8'd0;

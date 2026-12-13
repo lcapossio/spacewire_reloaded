@@ -28,7 +28,8 @@
  *   0x10 STATUS      RO  [0] link_running   [1] selftest_busy
  *                        [2] selftest_done  [3] selftest_pass
  *                        [4] tx_ready       [5] rx_valid
- *                        [6] bringup_done   [11:8] spw error flags
+ *                        [6] bringup_done   [7] axil_err
+ *                        [11:8] spw error flags
  *   0x14 SPW_COREID  RO  CORE_ID read back from spw_axi_top over AXI-Lite
  *   0x18 SPW_STATUS  RO  last raw spw_axi_top STATUS word polled
  *   0x1C TXDATA      WO  data-mover push: [7:0]=data [8]=tlast [9]=tuser(EEP)
@@ -57,6 +58,13 @@
  * and restarts the link, so after removing an injected error the link recovers.
  * The restart waits for the next idle point between STATUS polls, so it never
  * abandons an AXI-Lite transaction in flight.
+ *
+ * STATUS[7] (axil_err) is sticky: spw_axi_top answered one of the engine's
+ * AXI-Lite transfers with an error response (RRESP or BRESP not OKAY). The
+ * engine keeps its last good copy of the register a failed read targeted. A
+ * failure before bring-up completes holds bringup_done at 0, so the self-check
+ * never starts; one after it only sets the flag. A soft_reset clears the flag
+ * and re-runs bring-up.
  *
  * The fabric self-check sends SELFTEST_PKTS back-to-back packets, each
  * SELFTEST_LEN PRBS bytes (shared 8-bit LFSR, seed 0xFF) followed by EOP, with
@@ -185,6 +193,7 @@ module spw_loopback_axi #(
     reg        selftest_done_r;
     reg        selftest_pass_r;
     reg        bringup_done_r;
+    reg        axil_err_r;      // sticky: a transfer got a non-OKAY response
     reg [1:0]  errinj_r;          // [0]=freeze (disconnect), [1]=invert D (parity)
     reg [31:0] spw_tc_rx_r;       // mirror of spw_axi_top TIMECODE_RX
     reg [7:0]  tc_send_value;     // time-code byte to send (ctrl[7:6]+time[5:0])
@@ -236,6 +245,9 @@ module spw_loopback_axi #(
     // loop reading
     // STATUS forever. soft_reset re-runs from the error clear, so the link
     // recovers and the sticky error bits are cleared.
+    // A non-OKAY RRESP/BRESP sets axil_err_r; the transfer still completes and
+    // the sequence carries on, but a failed read is not captured and bring-up
+    // is not declared done while axil_err_r is set.
     // ====================================================================
     localparam [4:0]
         M_RST       = 5'd0,
@@ -258,6 +270,8 @@ module spw_loopback_axi #(
         M_TCRX_R    = 5'd17,    // read spw TIMECODE_RX, mirror into spw_tc_rx_r
         M_VER_R     = 5'd18;    // read spw VERSION into spw_version_r
     reg [4:0] mstate;
+    wire rd_ok = (m_axil_rresp == 2'b00);
+    wire wr_ok = (m_axil_bresp == 2'b00);
     assign soft_reset_go = (soft_reset_pulse || soft_reset_pending) &&
                            (mstate == M_STAT_AR);
     reg       errclr_pending;   // clear sticky spw errors once after link is up
@@ -277,6 +291,7 @@ module spw_loopback_axi #(
             spw_version_r  <= 32'd0;
             spw_status_r   <= 32'd0;
             bringup_done_r <= 1'b0;
+            axil_err_r     <= 1'b0;
             errclr_pending <= 1'b0;
             spw_tc_rx_r    <= 32'd0;
             tc_send_pending<= 1'b0;
@@ -285,6 +300,7 @@ module spw_loopback_axi #(
             case (mstate)
                 M_RST: begin
                     errclr_pending <= 1'b1;  // clear sticky errors once link is up
+                    axil_err_r     <= 1'b0;  // each bring-up starts fault-free
                     // assert spw core reset first: flushes the core RX FIFO and
                     // AXIS bridges so a recovery after a mid-stream error starts
                     // from a clean datapath (no stale buffered N-Chars).
@@ -371,7 +387,7 @@ module spw_loopback_axi #(
                 end
                 M_ID_R: begin
                     if (m_axil_rvalid) begin
-                        spw_coreid_r   <= m_axil_rdata;
+                        if (rd_ok) spw_coreid_r <= m_axil_rdata;
                         m_axil_araddr  <= SPW_REG_VERSION;
                         m_axil_arvalid <= 1'b1;
                         mstate         <= M_VER_R;  // rready stays high
@@ -380,7 +396,7 @@ module spw_loopback_axi #(
                 M_VER_R: begin
                     if (m_axil_arready) m_axil_arvalid <= 1'b0;
                     if (m_axil_rvalid) begin
-                        spw_version_r <= m_axil_rdata;
+                        if (rd_ok) spw_version_r <= m_axil_rdata;
                         m_axil_rready <= 1'b0;
                         mstate        <= M_STAT_AR;
                     end
@@ -394,10 +410,13 @@ module spw_loopback_axi #(
                 M_STAT_R: begin
                     if (m_axil_arready) m_axil_arvalid <= 1'b0;
                     if (m_axil_rvalid) begin
-                        spw_status_r   <= m_axil_rdata;
                         m_axil_rready  <= 1'b0;
-                        bringup_done_r <= 1'b1;
-                        if (m_axil_rdata[2] && errclr_pending) begin
+                        if (rd_ok) begin
+                            spw_status_r <= m_axil_rdata;
+                            // done only if no transfer of this bring-up failed
+                            if (!axil_err_r) bringup_done_r <= 1'b1;
+                        end
+                        if (rd_ok && m_axil_rdata[2] && errclr_pending) begin
                             // link up after (re)bring-up: W1C-clear sticky errors once
                             errclr_pending <= 1'b0;
                             m_axil_awaddr  <= SPW_REG_ERROR;
@@ -459,13 +478,17 @@ module spw_loopback_axi #(
                 M_TCRX_R: begin
                     if (m_axil_arready) m_axil_arvalid <= 1'b0;
                     if (m_axil_rvalid) begin
-                        spw_tc_rx_r   <= m_axil_rdata;
+                        if (rd_ok) spw_tc_rx_r <= m_axil_rdata;
                         m_axil_rready <= 1'b0;
                         mstate        <= M_STAT_AR;
                     end
                 end
                 default: mstate <= M_RST;
             endcase
+            // Any error response marks the bus faulty (sticky until M_RST).
+            if ((m_axil_rvalid && m_axil_rready && !rd_ok) ||
+                (m_axil_bvalid && m_axil_bready && !wr_ok))
+                axil_err_r <= 1'b1;
             // Latch a host time-code send request (pulse from the W FSM). After
             // the case so a request arriving as one is consumed isn't lost.
             if (tc_send_push) tc_send_pending <= 1'b1;
@@ -850,7 +873,7 @@ module spw_loopback_axi #(
                 8'h04: reg_read = EXAMPLE_VER;
                 8'h08: reg_read = scratch_r;
                 8'h0C: reg_read = {28'd0, selftest_loop_r, 2'b0, selftest_en_r};
-                8'h10: reg_read = {20'd0, spw_status_r[11:8], 1'b0,
+                8'h10: reg_read = {20'd0, spw_status_r[11:8], axil_err_r,
                                    bringup_done_r, ~rxfifo_empty, ~dm_tx_pending,
                                    selftest_pass_r, selftest_done_r,
                                    selftest_busy_r, link_running};

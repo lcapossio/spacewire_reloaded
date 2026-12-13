@@ -12,7 +12,10 @@
 `timescale 1ns/1ps
 
 module spw_loopback_sim_top #(
-    parameter integer STALL = 0   // AXI-Lite handshake stall cycles (tb/axil_stall_shim.v)
+    parameter integer STALL       = 0,   // AXI-Lite handshake stall cycles (tb/axil_stall_shim.v)
+    parameter integer ERR_RD_ADDR = -1,  // one-shot error injection, see tb/axil_stall_shim.v
+    parameter integer ERR_WR_ADDR = -1,
+    parameter integer ERR_SKIP    = 0
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -92,7 +95,8 @@ module spw_loopback_sim_top #(
         .spw_di(spw_di), .spw_si(spw_si), .spw_do(spw_do), .spw_so(spw_so)
     );
 
-    axil_stall_shim #(.STALL(STALL)) u_stall (
+    axil_stall_shim #(.STALL(STALL), .ERR_RD_ADDR(ERR_RD_ADDR), .ERR_WR_ADDR(ERR_WR_ADDR),
+                      .ERR_SKIP(ERR_SKIP)) u_stall (
         .clk(clk), .rst(rst),
         .m_awaddr(cs_awaddr), .m_awvalid(cs_awvalid), .m_awready(cs_awready),
         .m_wdata(cs_wdata), .m_wstrb(cs_wstrb), .m_wvalid(cs_wvalid), .m_wready(cs_wready),

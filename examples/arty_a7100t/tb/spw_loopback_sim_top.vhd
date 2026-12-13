@@ -14,7 +14,10 @@ use work.spwpkg.all;
 
 entity spw_loopback_sim_top is
     generic (
-        STALL: natural := 0   -- AXI-Lite handshake stall cycles (tb/axil_stall_shim.vhd)
+        STALL:       natural := 0;   -- AXI-Lite handshake stall cycles (tb/axil_stall_shim.vhd)
+        ERR_RD_ADDR: integer := -1;  -- one-shot error injection, see tb/axil_stall_shim.vhd
+        ERR_WR_ADDR: integer := -1;
+        ERR_SKIP:    natural := 0
     );
     port (
         clk: in std_logic;
@@ -105,7 +108,8 @@ begin
             spw_di => spw_di, spw_si => spw_si, spw_do => spw_do, spw_so => spw_so);
 
     u_stall: entity work.axil_stall_shim
-        generic map (STALL => STALL)
+        generic map (STALL => STALL, ERR_RD_ADDR => ERR_RD_ADDR, ERR_WR_ADDR => ERR_WR_ADDR,
+                     ERR_SKIP => ERR_SKIP)
         port map (
             clk => clk, rst => rst,
             m_awaddr => cs_awaddr, m_awvalid => cs_awvalid, m_awready => cs_awready,

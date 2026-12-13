@@ -89,7 +89,7 @@ All four lit = link up and loopback self-check passed. `btn[0]` resets the desig
 | `0x04` | `EXAMPLE_VER` | RO | `0x000101xx`: example version 1.1 in `[31:8]`; the low byte is an ASCII HDL fingerprint: `V` (0x56) = Verilog build, `H` (0x48) = VHDL build |
 | `0x08` | `SCRATCH` | RW | host R/W sanity word |
 | `0x0C` | `CTRL` | RW | `[0]` selftest_en (reset 1), `[1]` selftest_start, `[2]` soft_reset (re-runs bring-up; it takes effect at the next idle point between STATUS polls, so it never abandons an AXI-Lite transfer in flight), `[3]` selftest_loop (continuous free-running self-check) |
-| `0x10` | `STATUS` | RO | `[0]` link_running `[1]` busy `[2]` done `[3]` pass `[4]` tx_ready `[5]` rx_valid `[6]` bringup_done `[11:8]` spw errors |
+| `0x10` | `STATUS` | RO | `[0]` link_running `[1]` busy `[2]` done `[3]` pass `[4]` tx_ready `[5]` rx_valid `[6]` bringup_done `[7]` axil_err (sticky, see below) `[11:8]` spw errors |
 | `0x14` | `SPW_COREID` | RO | SpaceWire `CORE_ID` read back over AXI-Lite (`SPWR`) |
 | `0x18` | `SPW_STATUS` | RO | last raw SpaceWire `STATUS` word |
 | `0x1C` | `TXDATA` | WO | data-mover push: `[7:0]` data `[8]` tlast `[9]` tuser(EEP) |
@@ -99,6 +99,15 @@ All four lit = link up and loopback self-check passed. `btn[0]` resets the desig
 | `0x34` | `ERRINJ` | RW | transmit-side fault injection (applied to the outgoing D/S before the pins, so it affects internal **and** external loopback): `[0]` freeze (hold D/S static, a disconnect) `[1]` invert outgoing `D` (corrupts the Data line, a parity/link error). Clear to `0` then pulse `CTRL` soft_reset to recover |
 | `0x38` | `TIMECODE` | RW | SpaceWire TimeCode loopback. Write `[7:0]` = time-code (`[7:6]` control + `[5:0]` time): the engine clears the received-valid then sends it over the link. Read `[5:0]` = last received time, `[7:6]` = control, `[31]` = valid (mirrors the core TIMECODE_RX, refreshed every status poll) |
 | `0x3C` | `SPW_VERSION` | RO | SpaceWire `VERSION` read back over AXI-Lite (`0x00010001` = 1.0.1: `[31:16]` major, `[15:8]` minor, `[7:0]` patch) |
+
+`STATUS[7]` (axil_err) is set when the SpaceWire core answers one of the
+engine's AXI-Lite transfers with an error response (`RRESP` or `BRESP` not
+`OKAY`). The engine never captures the data of a failed read, so `SPW_COREID`,
+`SPW_STATUS`, `TIMECODE` and `SPW_VERSION` keep their last good value. A
+failure before bring-up completes holds `bringup_done` at 0, so the self-check
+never starts; one after that only sets the flag. A `CTRL` soft reset clears the
+flag and re-runs bring-up. The bundled core always answers `OKAY`, and the
+host checks report a failure if the flag is ever set.
 
 ## Build
 
@@ -156,7 +165,17 @@ accepted, or a new one is raised while the previous one still waits for its
 response. The tests run bring-up, the self-check and time-codes through the
 slow slave, then request a soft reset at every clock offset across bring-up and
 across the STATUS poll loop (97 soft resets). Each restart must begin from an
-idle bus and read `CORE_ID` and `VERSION` exactly once:
+idle bus and read `CORE_ID` and `VERSION` exactly once.
+
+A third set (`tb/spw_loopback_resp_cocotb.py`, 1 test run in 4 builds) has
+the shim answer one engine transfer with `SLVERR`, with read data replaced by
+`0xDEADBEEF`. The failed transfer is the `CORE_ID` read, the `VERSION` read
+or the `CONTROL` write of the first bring-up, or a `STATUS` poll after
+bring-up. Each time `STATUS[7]` must rise and the bad data must never reach
+the engine's copies of the core registers. A failure during bring-up must
+hold `bringup_done` at 0 so the self-check never starts, and a later one must
+leave bring-up and the self-check alone. A soft reset must then clear the
+flag and bring the link up cleanly:
 
 ```sh
 python -m pytest examples/arty_a7100t/tb/test_spw_loopback_runner.py            # Verilog (Icarus)

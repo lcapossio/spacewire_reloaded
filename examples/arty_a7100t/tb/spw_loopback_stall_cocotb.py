@@ -134,13 +134,16 @@ class AxilMonitor:
                     self.log.append(("W", addr, data))
             prev = s
 
-    def check_bringups(self):
+    def check_bringups(self, skip=0):
         """Every bring-up (from its core-reset write until the next one) runs the
         exact sequence: CONTROL=1, CONTROL=6, TXDIVCNT, read CORE_ID, read
-        VERSION, and nothing slips in between."""
+        VERSION, and nothing slips in between. The first `skip` bring-ups are
+        left out (an injected fault makes their data wrong on purpose)."""
         bounds = self.crst + [len(self.log)]
         complete = 0
         for i, start in enumerate(self.crst):
+            if i < skip:
+                continue
             seg = self.log[start:bounds[i + 1]]
             want = [("W", CORE_CONTROL), ("W", CORE_CONTROL), ("W", CORE_TXDIVCNT),
                     ("R", CORE_ID_REG), ("R", CORE_VER_REG)]

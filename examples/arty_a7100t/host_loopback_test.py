@@ -64,6 +64,7 @@ ST_SELFTEST_BUSY = 1 << 1
 ST_SELFTEST_DONE = 1 << 2
 ST_SELFTEST_PASS = 1 << 3
 ST_BRINGUP_DONE  = 1 << 6
+ST_AXIL_ERR      = 1 << 7  # sticky: a core AXI-Lite transfer got an error response
 
 # spw link-error bits within STATUS[11:8]
 ERR_DISC, ERR_PAR, ERR_ESC, ERR_CRED = 1 << 8, 1 << 9, 1 << 10, 1 << 11
@@ -94,6 +95,13 @@ def expect(cond, msg):
     if not cond:
         raise CheckError(msg)
     print(f"  ok: {msg}")
+
+
+def expect_bus_clean(axi):
+    """The engine saw only OKAY responses from the SpaceWire core."""
+    st = axi.axi_read(STATUS)
+    expect(not st & ST_AXIL_ERR,
+           f"no AXI-Lite error response from the SpaceWire core (STATUS={st:#010x})")
 
 
 def poll(fn, mask, tries=2000, delay=0.002):
@@ -227,6 +235,7 @@ def run(args) -> int:
     except Exception as exc:  # EIO is a secondary surface; don't fail the run on it
         print(f"  note: EIO read skipped ({exc})")
 
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - SpaceWire loopback verified over fcapz/JTAG")
     return 0
 
@@ -280,6 +289,7 @@ def run_stress(args) -> int:
           f"TX={tx:,} RX={rx:,} chars, ERRCOUNT={err}")
     expect(err == 0, "0 PRBS/framing errors over the whole soak")
     expect(pkts > 0 and rx > 0, "traffic actually flowed")
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - PRBS back-to-back stress verified over fcapz/JTAG")
     return 0
 
@@ -340,6 +350,7 @@ def run_inject(args) -> int:
     expect(True, "link recovered and sticky errors cleared after corruption")
 
     axi.axi_write(CTRL, 0x0)
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - transmit-side error injection + recovery verified")
     return 0
 
@@ -370,6 +381,7 @@ def run_timecode(args) -> int:
               f"time={val & 0x3F})")
         expect((val & 0xFF) == tc, f"time-code {tc:#04x} round-tripped")
 
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - SpaceWire TimeCode loopback verified")
     return 0
 
@@ -413,6 +425,7 @@ def run_eep(args) -> int:
     expect((got[-1] & BEAT_TUSER) == 0, "EOP terminator has tuser=0")
 
     axi.axi_write(CTRL, CTRL_SELFTEST_EN)
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - EEP/EOP round-trip verified (tuser distinguishes them)")
     return 0
 
@@ -460,6 +473,7 @@ def run_loadfault(args) -> int:
     expect(eb == ea, "no new errors after recovery (self-check realigned)")
 
     axi.axi_write(CTRL, 0x0)
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - fault-under-load detection + clean recovery verified")
     return 0
 

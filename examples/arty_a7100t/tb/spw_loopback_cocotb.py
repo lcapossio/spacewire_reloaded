@@ -53,6 +53,7 @@ ST_SELFTEST_BUSY = 1 << 1
 ST_SELFTEST_DONE = 1 << 2
 ST_SELFTEST_PASS = 1 << 3
 ST_BRINGUP_DONE  = 1 << 6
+ST_AXIL_ERR      = 1 << 7   # sticky: a core AXI-Lite transfer got an error response
 
 # CTRL bits
 CTRL_SELFTEST_EN   = 1 << 0
