@@ -5,6 +5,8 @@ __pycache__/
 *.vcd
 *.vvp
 work-obj*.cf
+# GHDL gcc/LLVM backend object files
+*.o
 build/
 .pytest_cache/
 __pycache__/

@@ -106,15 +106,18 @@ def run_capture(cmd: list[str], cwd: Path = ROOT, input_text: str | None = None)
         raise
 
 
-def ghdl_analyze(sources: list[str]) -> None:
-    run(["ghdl", "--clean"])
-    run(["ghdl", "-a", "--std=08", "-fsynopsys", *sources])
+def ghdl_analyze(sources: list[str], workdir: Path) -> None:
+    # Keep the GHDL library (and the gcc backend's object files) out of the
+    # repository root.
+    workdir.mkdir(parents=True, exist_ok=True)
+    run(["ghdl", "-a", "--std=08", "-fsynopsys", f"--workdir={workdir}", *sources])
 
 
-def emit_vhdl_netlist(entity: str, path: Path) -> None:
+def emit_vhdl_netlist(entity: str, path: Path, workdir: Path) -> None:
     with path.open("w", encoding="utf-8") as handle:
         run(
-            ["ghdl", "--synth", "--std=08", "-fsynopsys", "--out=verilog", entity],
+            ["ghdl", "--synth", "--std=08", "-fsynopsys", f"--workdir={workdir}",
+             "--out=verilog", entity],
             stdout=handle,
         )
 
@@ -303,11 +306,12 @@ def axi_markdown_table(targets: list[SynthTarget], results: dict[str, dict[str, 
 
 
 def collect_stream_results(tmpdir: Path) -> dict[str, dict[str, object]]:
-    ghdl_analyze(VHDL_STREAM_SOURCES)
+    workdir = tmpdir / "ghdl_stream"
+    ghdl_analyze(VHDL_STREAM_SOURCES, workdir)
     generic_netlist = tmpdir / "spwstream_synth_generic.v"
     fast_netlist = tmpdir / "spwstream_synth_fast.v"
-    emit_vhdl_netlist("spwstream_synth_generic", generic_netlist)
-    emit_vhdl_netlist("spwstream_synth_fast", fast_netlist)
+    emit_vhdl_netlist("spwstream_synth_generic", generic_netlist, workdir)
+    emit_vhdl_netlist("spwstream_synth_fast", fast_netlist, workdir)
 
     return {
         "Verilog generic": yosys_stats(
@@ -346,7 +350,8 @@ def collect_stream_results(tmpdir: Path) -> dict[str, dict[str, object]]:
 
 
 def collect_axi_results(tmpdir: Path) -> tuple[list[SynthTarget], dict[str, dict[str, object]]]:
-    ghdl_analyze(VHDL_AXI_SOURCES)
+    workdir = tmpdir / "ghdl_axi"
+    ghdl_analyze(VHDL_AXI_SOURCES, workdir)
     vhdl_netlists = {
         "spw_axis_tx": tmpdir / "vhdl_spw_axis_tx.v",
         "spw_axis_rx": tmpdir / "vhdl_spw_axis_rx.v",
@@ -355,7 +360,7 @@ def collect_axi_results(tmpdir: Path) -> tuple[list[SynthTarget], dict[str, dict
         "spw_axi_top_synth_fast": tmpdir / "vhdl_spw_axi_top_synth_fast.v",
     }
     for entity, path in vhdl_netlists.items():
-        emit_vhdl_netlist(entity, path)
+        emit_vhdl_netlist(entity, path, workdir)
 
     targets = [
         SynthTarget("AXI-Stream TX bridge", "leaf", "Verilog", "verilog_axis_tx", "spw_axis_tx", verilog_axi_commands("spw_axis_tx")),
