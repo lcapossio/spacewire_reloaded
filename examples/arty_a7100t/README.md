@@ -98,7 +98,7 @@ All four lit = link up and loopback self-check passed. `btn[0]` resets the desig
 | `0x30` | `PKTCOUNT` | RO | self-check packets received (EOP count) |
 | `0x34` | `ERRINJ` | RW | transmit-side fault injection (applied to the outgoing D/S before the pins, so it affects internal **and** external loopback): `[0]` freeze (hold D/S static, a disconnect) `[1]` invert outgoing `D` (corrupts the Data line, a parity/link error). Clear to `0` then pulse `CTRL` soft_reset to recover |
 | `0x38` | `TIMECODE` | RW | SpaceWire TimeCode loopback. Write `[7:0]` = time-code (`[7:6]` control + `[5:0]` time): the engine clears the received-valid then sends it over the link. Read `[5:0]` = last received time, `[7:6]` = control, `[31]` = valid (mirrors the core TIMECODE_RX, refreshed every status poll) |
-| `0x3C` | `SPW_VERSION` | RO | SpaceWire `VERSION` read back over AXI-Lite (`0x00010001` = 1.0.1: `[31:16]` major, `[15:8]` minor, `[7:0]` patch) |
+| `0x3C` | `SPW_VERSION` | RO | SpaceWire `VERSION` read back over AXI-Lite (`0x00010002` = 1.0.2: `[31:16]` major, `[15:8]` minor, `[7:0]` patch) |
 
 `STATUS[7]` (axil_err) is set when the SpaceWire core answers one of the
 engine's AXI-Lite transfers with an error response (`RRESP` or `BRESP` not
@@ -281,7 +281,7 @@ fcapz --backend hw_server --port 3121 --tap xc7a100t \
     --program examples/arty_a7100t/spw_arty_a7100t_top.bit \
     axi-read 0x00            # -> 0x5350574C "SPWL"
 fcapz --backend hw_server --port 3121 --tap xc7a100t axi-read 0x14   # -> 0x53505752 "SPWR"
-fcapz --backend hw_server --port 3121 --tap xc7a100t axi-read 0x3C   # -> 0x00010001 (1.0.1)
+fcapz --backend hw_server --port 3121 --tap xc7a100t axi-read 0x3C   # -> 0x00010002 (1.0.2)
 ```
 
 ### Hardware results
@@ -301,13 +301,15 @@ with fpgacapZero main (`3f26e61`), and on 2026-11-08 with fpgacapZero main
 `host_loopback_test.py` (basic, `--inject`, `--timecode`, `--eep`,
 `--loadfault`, `--stress 60` with 0 PRBS/framing errors) and
 `ela_capture_demo.py` were run on each build: 28/28 PASS. The packet counts
-below are from the earlier runs. On 2026-12-13 the builds listed under
-[FPGA resource usage and timing](#fpga-resource-usage-and-timing) passed the
-same seven checks each (28/28). In their basic check, the engine read the
+below are from the earlier runs. On 2026-12-13 the builds with core version
+1.0.1 (PR #8) passed the same seven checks each (28/28). On 2026-12-14 the
+builds listed under
+[FPGA resource usage and timing](#fpga-resource-usage-and-timing), with core
+version 1.0.2, passed them again (28/28). In their basic check, the engine read the
 core `VERSION` (core offset `0x04`) over AXI-Lite during bring-up, and the host
-read it from engine offset `0x3C`: `0x00010001` (1.0.1) on all four. In their `--stress 60` runs, generic Verilog and VHDL looped back
-3,497,256 and 3,499,289 packets (about 59.5M chars), and fast Verilog and VHDL
-34,978,207 and 34,967,917 packets (about 595M chars), all with ERR=0.
+read it from engine offset `0x3C`: `0x00010002` (1.0.2) on all four. In their `--stress 60` runs, generic Verilog and VHDL looped back
+3,501,134 and 3,497,971 packets (about 59.5M chars), and fast Verilog and VHDL
+34,970,769 and 34,946,996 packets (about 594M chars), all with ERR=0.
 
 | Check | generic Verilog (10 Mbit/s) | generic VHDL (10 Mbit/s) | fast Verilog (100 Mbit/s) | fast VHDL (100 Mbit/s) |
 | --- | --- | --- | --- | --- |
@@ -322,7 +324,7 @@ read it from engine offset `0x3C`: `0x00010001` (1.0.1) on all four. In their `-
 Whole design (SpaceWire core + loopback engine + fpgacapZero debug cores: 2 ELA,
 2 EIO, EJTAG-AXI bridge) on `xc7a100tcsg324-1` (Artix-7), Vivado 2025.2, default
 implementation strategy, fpgacapZero main (`211d70a`). All four builds use
-core version 1.0.1 from PR #8 and were built on 2026-12-13. Post-route, all
+core version 1.0.2 and were built on 2026-12-14. Post-route, all
 timing constraints met. In the
 November 2026 builds, moving from fpgacapZero `44d1059` to `211d70a` added
 280-610 LUTs and about 300 registers with unchanged SpaceWire core and engine
@@ -331,10 +333,10 @@ burst readout and reset hardening).
 
 | Build | HDL | Clocks | LUTs | Registers | BRAM | BUFG | MMCM | Setup WNS | Link rate |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| generic | Verilog | clk 100 MHz | 4438 (7.0%) | 5147 (4.1%) | 4 | 3 | 0 | +1.661 ns | ~10 Mbit/s |
-| fast | Verilog | clk 100, rxclk 150, txclk 100 MHz | 4508 (7.1%) | 5319 (4.2%) | 4 | 6 | 1 | +0.992 ns | 100 Mbit/s |
-| generic | VHDL | clk 100 MHz | 4526 (7.1%) | 5162 (4.1%) | 4 | 3 | 0 | +1.839 ns | ~10 Mbit/s |
-| fast | VHDL | clk 100, rxclk 150, txclk 100 MHz | 4621 (7.3%) | 5335 (4.2%) | 4 | 6 | 1 | +1.723 ns | 100 Mbit/s |
+| generic | Verilog | clk 100 MHz | 4439 (7.0%) | 5147 (4.1%) | 4 | 3 | 0 | +2.062 ns | ~10 Mbit/s |
+| fast | Verilog | clk 100, rxclk 150, txclk 100 MHz | 4510 (7.1%) | 5319 (4.2%) | 4 | 6 | 1 | +1.586 ns | 100 Mbit/s |
+| generic | VHDL | clk 100 MHz | 4525 (7.1%) | 5162 (4.1%) | 4 | 3 | 0 | +1.825 ns | ~10 Mbit/s |
+| fast | VHDL | clk 100, rxclk 150, txclk 100 MHz | 4617 (7.3%) | 5335 (4.2%) | 4 | 6 | 1 | +1.010 ns | 100 Mbit/s |
 
 The fast build adds the MMCM (1) and extra clock buffers for the separate
 `rxclk`/`txclk` domains and the oversampling fast RX/TX front ends. Its setup

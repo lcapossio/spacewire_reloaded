@@ -206,7 +206,7 @@ Results measured on the board are listed under [Hardware results](#hardware-resu
 
 ## FPGA resource usage and timing
 
-Test conditions (2026-12-13, core version 1.0.1 from PR #8, fpgacapZero main
+Test conditions (2026-12-14, core version 1.0.2, fpgacapZero main
 `211d70a`): Quartus Prime Pro
 26.1, `A5EB013BB23BE4SR1` (DE25-Nano; device timing models Preliminary), full
 compile (synthesis, place and route, timing analysis), `clk` constrained at 50
@@ -219,21 +219,24 @@ Whole design (SpaceWire core, loopback engine, fcapz debug cores, reset logic):
 
 | Build | ALMs | Registers | RAM blocks (bits) | DSP / PLL | Pins | `clk` setup / hold slack | `clk` Fmax | TCK Fmax |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Verilog | 3,594 / 46,800 | 6,177 | 5 (86,016) | 0 / 0 | 7 | +13.727 / +0.049 ns | 159 MHz | 49.7 MHz |
-| VHDL | 3,575 / 46,800 | 6,150 | 5 (86,016) | 0 / 0 | 7 | +15.027 / +0.035 ns | 201 MHz | 49.7 MHz |
+| Verilog | 3,604 / 46,800 | 6,198 | 5 (86,016) | 0 / 0 | 7 | +13.645 / +0.026 ns | 157 MHz | 49.7 MHz |
+| VHDL | 3,579 / 46,800 | 6,172 | 5 (86,016) | 0 / 0 | 7 | +14.450 / +0.042 ns | 180 MHz | 49.7 MHz |
 
-By entity (Quartus fitter "ALMs needed"):
+By entity (Quartus fitter per-entity table: "ALMs needed", dedicated logic registers, M20K blocks):
 
 | Entity | Verilog ALMs / registers / M20K | VHDL ALMs / registers / M20K |
 | --- | --- | --- |
-| SpaceWire core (`spw_axi_top`) | 224 / 294 / 2 | 232 / 294 / 2 |
-| Loopback engine (`spw_loopback_axi`) | 615 / 567 / 0 | 571 / 559 / 0 |
-| fcapz debug (`de25_debug`: ELA 16 x 1024, EIO, EJTAG-AXI) | 2,671 / 4,841 / 3 | 2,687 / 4,841 / 3 |
+| SpaceWire core (`spw_axi_top`) | 224 / 342 / 2 | 231 / 346 / 2 |
+| Loopback engine (`spw_loopback_axi`) | 614 / 656 / 0 | 570 / 651 / 0 |
+| fcapz debug (`de25_debug`: ELA 16 x 1024, EIO, EJTAG-AXI) | 2,680 / 5,088 / 3 | 2,690 / 5,067 / 3 |
 
 The fcapz debug cores are most of the design. The SpaceWire core itself is about
 225 ALMs plus its two RX/TX FIFO RAMs. "ALMs needed" depends on how densely the
-fitter packs: the previous compile (fpgacapZero `552958c`) needed about 3,200
-ALMs for the debug cores with almost the same register count (4,839). Fmax is the Quartus restricted Fmax of the
+fitter packs: the compile with fpgacapZero `552958c` needed about 3,200 ALMs
+for the debug cores. The register counts include the registers the fitter
+duplicates or adds for timing, so they are higher than the synthesis counts
+(263 for the core, 4,841 for the debug cores). Tables here before 2026-12-14
+did not all count registers this way. Fmax is the Quartus restricted Fmax of the
 slowest corner. The critical `clk` path is the engine's register-read mux
 (`r_addr` -> `s_axi_rdata`) in the Verilog build, and a path inside the
 EJTAG-AXI bridge (burst length into its response FIFO) in the VHDL build. Quartus only
@@ -256,13 +259,14 @@ resources and timing as then, on 2026-11-03 with fpgacapZero v0.5.1
 (`3e91813`), on 2026-11-04 with fpgacapZero main (`552958c`), on 2026-11-05
 with fpgacapZero main (`3f26e61`), and on 2026-11-09 with fpgacapZero main
 (`211d70a`, cores and host from the submodule), on 2026-12-12 with core
-version 1.0.1 from PR #8, and on 2026-12-13 with the builds whose resources
-and timing are listed above. Each time `host_loopback_test.py` (basic,
+version 1.0.1 from PR #8, on 2026-12-13, and on 2026-12-14 with core
+version 1.0.2, the builds whose resources and timing are listed above. Each
+time `host_loopback_test.py` (basic,
 `--inject`, `--timecode`, `--eep`, `--loadfault`, `--stress 60` with 0
 PRBS/framing errors) and `ela_capture_demo.py` were run on each build: 14/14
 PASS. Since 2026-12-13 the basic check also reads the core `VERSION` back
-over AXI-Lite; both builds returned `0x00010001` (1.0.1). That day the
-60-second soak looped back 3,489,030 (Verilog) and 3,489,598 (VHDL) packets,
+over AXI-Lite; on 2026-12-14 both builds returned `0x00010002` (1.0.2). That day the
+60-second soak looped back 3,488,917 (Verilog) and 3,488,960 (VHDL) packets,
 about 59.3M characters each, with 0 errors. The table below is from
 2026-10-12.
 
