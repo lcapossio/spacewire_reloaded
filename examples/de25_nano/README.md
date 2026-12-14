@@ -233,10 +233,9 @@ By entity (Quartus fitter per-entity table: "ALMs needed", dedicated logic regis
 The fcapz debug cores are most of the design. The SpaceWire core itself is about
 225 ALMs plus its two RX/TX FIFO RAMs. "ALMs needed" depends on how densely the
 fitter packs: the compile with fpgacapZero `552958c` needed about 3,200 ALMs
-for the debug cores. The register counts include the registers the fitter
-duplicates or adds for timing, so they are higher than the synthesis counts
-(263 for the core, 4,841 for the debug cores). Tables here before 2026-12-14
-did not all count registers this way. Fmax is the Quartus restricted Fmax of the
+for the debug cores. The register counts are the fitter's per-entity counts;
+the synthesis report gives 263 for the core and 4,841 for the debug cores.
+Tables here before 2026-12-14 did not all count registers this way. Fmax is the Quartus restricted Fmax of the
 slowest corner. The critical `clk` path is the engine's register-read mux
 (`r_addr` -> `s_axi_rdata`) in the Verilog build, and a path inside the
 EJTAG-AXI bridge (burst length into its response FIFO) in the VHDL build. Quartus only
