@@ -79,7 +79,7 @@ module spw_loopback_sim_top #(
         .RXIMPL(0), .TXIMPL(0), .RXCHUNK(1),
         .RXFIFOSIZE_BITS(11), .TXFIFOSIZE_BITS(11),
         .AXI_ADDR_WIDTH(8),
-        .CORE_ID(32'h53505752), .VERSION(32'h00010001)
+        .CORE_ID(32'h53505752), .VERSION(32'h00010002)
     ) u_spw (
         .clk(clk), .rxclk(clk), .txclk(clk), .rst(rst),
         .s_axi_awaddr(ss_awaddr), .s_axi_awvalid(ss_awvalid), .s_axi_awready(ss_awready),

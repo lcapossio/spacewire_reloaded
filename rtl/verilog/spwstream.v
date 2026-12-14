@@ -514,15 +514,14 @@ module spwstream #(
         v_txfull = (v_tmptxroom == {TXFIFOSIZE_BITS{1'b0}});
         v_txhalff = !v_tmptxroom[TXFIFOSIZE_BITS-1];
 
+        // A link that stops running mid-packet, including through linkdis,
+        // discards the rest of that packet through its EOP/EEP. Unlike
+        // SpaceWire Light, linkdis does not cancel the discard.
         if (!linko_running) begin
             v_rxeep = v_rxeep | v_rxpacket;
             v_txdiscard = v_txdiscard | v_txpacket;
             v_rxpacket = 1'b0;
             v_txpacket = 1'b0;
-        end
-
-        if (linkdis) begin
-            v_txdiscard = 1'b0;
         end
 
         s_rxfifo_raddr = v_rxfifo_raddr;

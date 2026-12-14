@@ -84,7 +84,8 @@ entity spwstream is
         linkstart:  in  std_logic;
 
         -- Do not start link (overrides linkstart and autostart) and/or
-        -- disconnect a running link.
+        -- disconnect a running link. A packet cut off by the disconnect is
+        -- still discarded through its EOP/EEP.
         linkdis:    in  std_logic;
 
         -- Scaling factor minus 1, used to scale the transmit base clock into
@@ -495,16 +496,14 @@ begin
         v.txhalff   := not v_tmptxroom(v_tmptxroom'high);
  
         -- If the link is lost, set a flag to discard the current packet.
+        -- This includes an explicit shutdown through linkdis: unlike
+        -- SpaceWire Light, linkdis does not cancel the discard, so the tail
+        -- of an aborted packet is never sent as a packet after relink.
         if linko.running = '0' then
             v.rxeep     := v.rxeep or v.rxpacket;       -- use new value of rxpacket
             v.txdiscard := v.txdiscard or v.txpacket;   -- use new value of txpacket
             v.rxpacket  := '0';
             v.txpacket  := '0';
-        end if;
-
-        -- Clear the discard flag when the link is explicitly disabled.
-        if linkdis = '1' then
-            v.txdiscard := '0';
         end if;
 
         -- Drive control signals to RX fifo.
