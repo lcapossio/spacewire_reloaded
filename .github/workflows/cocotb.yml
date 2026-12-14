@@ -50,3 +50,14 @@ jobs:
 
       - name: Run VHDL cocotb AXI regressions
         run: python3 build.py test --runner local --hdl vhdl -v
+
+      - name: Check out the independent SpaceWire verification suite
+        uses: actions/checkout@v4
+        with:
+          repository: Talha-Dmr/spacewire-light-verification
+          ref: eb00dd6ff0b5e63603640f1a4374e383599c082a
+          path: build/talha_spw_verification
+          persist-credentials: false
+
+      - name: Run the independent SpaceWire regressions in both HDLs
+        run: python3 -m tests.cocotb.run_talha_verification build/talha_spw_verification

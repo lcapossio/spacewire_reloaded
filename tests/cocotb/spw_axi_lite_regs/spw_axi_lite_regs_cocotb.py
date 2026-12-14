@@ -195,7 +195,7 @@ async def axi_lite_registers_drive_spw_controls(dut):
     axil = make_axil_master(dut)
 
     assert await axil_read_dword(axil, REG_CORE_ID) == 0x53505752
-    assert await axil_read_dword(axil, REG_VERSION) == 0x00010000
+    assert await axil_read_dword(axil, REG_VERSION) == 0x00010001
 
     await axil_write_dword(axil, REG_CONTROL, 0x0000000E)
     assert value(dut.core_rst) == 0
@@ -230,7 +230,7 @@ async def axi_lite_upper_address_bits_do_not_alias(dut):
 
     # The genuine low-bank registers still work.
     assert await axil_read_dword(axil, REG_CORE_ID) == 0x53505752
-    assert await axil_read_dword(axil, REG_VERSION) == 0x00010000
+    assert await axil_read_dword(axil, REG_VERSION) == 0x00010001
 
     # Each of these would alias a defined low register if upper bits were ignored
     # (0x40/0x80/0xC0 -> CORE_ID, +0x04 -> VERSION). They must read as zero.

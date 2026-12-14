@@ -15,7 +15,7 @@ use ieee.numeric_std.all;
 entity spw_loopback_axi is
     generic (
         EXAMPLE_ID:    std_logic_vector(31 downto 0) := x"5350574C"; -- "SPWL"
-        EXAMPLE_VER:   std_logic_vector(31 downto 0) := x"00010000";
+        EXAMPLE_VER:   std_logic_vector(31 downto 0) := x"00010148"; -- low byte 'H' = VHDL
         LINK_TXDIVCNT: std_logic_vector(7 downto 0)  := x"09";
         SELFTEST_LEN:  integer := 16;
         SELFTEST_PKTS: integer := 4
@@ -99,6 +99,7 @@ end entity spw_loopback_axi;
 architecture rtl of spw_loopback_axi is
 
     constant SPW_REG_CORE_ID:     std_logic_vector(7 downto 0) := x"00";
+    constant SPW_REG_VERSION:     std_logic_vector(7 downto 0) := x"04";
     constant SPW_REG_CONTROL:     std_logic_vector(7 downto 0) := x"08";
     constant SPW_REG_STATUS:      std_logic_vector(7 downto 0) := x"0C";
     constant SPW_REG_TXDIVCNT:    std_logic_vector(7 downto 0) := x"10";
@@ -109,7 +110,8 @@ architecture rtl of spw_loopback_axi is
     type m_state_t is (M_RST, M_CRST_AW, M_CRST_B, M_CTRL_AW, M_CTRL_B,
                        M_DIV_AW, M_DIV_B, M_ID_AR, M_ID_R, M_STAT_AR, M_STAT_R,
                        M_CLR_AW, M_CLR_B,
-                       M_TC_CLR_AW, M_TC_CLR_B, M_TC_TX_AW, M_TC_TX_B, M_TCRX_R);
+                       M_TC_CLR_AW, M_TC_CLR_B, M_TC_TX_AW, M_TC_TX_B, M_TCRX_R,
+                       M_VER_R);
     type t_state_t is (T_IDLE, T_FLUSH, T_DATA, T_EOP, T_DONE);
     type w_state_t is (W_IDLE, W_DATA, W_RESP);
     type r_state_t is (R_IDLE, R_DATA);
@@ -129,8 +131,12 @@ architecture rtl of spw_loopback_axi is
     signal arvalid_m: std_logic;
     signal rready_m:  std_logic;
     signal spw_coreid_r: std_logic_vector(31 downto 0);
+    signal spw_version_r: std_logic_vector(31 downto 0);
     signal spw_status_r: std_logic_vector(31 downto 0);
     signal bringup_done_r: std_logic;
+    signal axil_err_r:     std_logic;   -- sticky: a transfer got a non-OKAY response
+    signal rd_ok:          std_logic;   -- RRESP is OKAY
+    signal wr_ok:          std_logic;   -- BRESP is OKAY
     signal errclr_pending: std_logic;   -- clear sticky spw errors once link is up
     signal spw_tc_rx_r:    std_logic_vector(31 downto 0); -- mirror of TIMECODE_RX
     signal tc_send_value:  std_logic_vector(7 downto 0);  -- time-code to send
@@ -144,6 +150,8 @@ architecture rtl of spw_loopback_axi is
     signal errinj_r: std_logic_vector(1 downto 0);  -- [0]=freeze [1]=invert D
     signal selftest_start_pulse: std_logic;
     signal soft_reset_pulse: std_logic;
+    signal soft_reset_pending: std_logic;  -- soft reset waiting for an AXI-Lite idle point
+    signal soft_reset_go: std_logic;       -- the cycle bring-up actually restarts
     signal txcount_r:  unsigned(31 downto 0);
     signal rxcount_r:  unsigned(31 downto 0);
     signal errcount_r: unsigned(31 downto 0);
@@ -217,6 +225,7 @@ architecture rtl of spw_loopback_axi is
     function status_word(
         spw_status: std_logic_vector(31 downto 0);
         bringup:    std_logic;
+        axil_err:   std_logic;
         rxne:       std_logic;
         txrdy:      std_logic;
         st_pass:    std_logic;
@@ -233,6 +242,7 @@ architecture rtl of spw_loopback_axi is
         v(4) := txrdy;
         v(5) := rxne;
         v(6) := bringup;
+        v(7) := axil_err;
         v(11 downto 8) := spw_status(11 downto 8);
         return v;
     end function;
@@ -250,7 +260,7 @@ architecture rtl of spw_loopback_axi is
                 when x"04" => rd := EXAMPLE_VER;
                 when x"08" => rd := scratch_r;
                 when x"0C" => rd := (0 => selftest_en_r, 3 => selftest_loop_r, others => '0');
-                when x"10" => rd := status_word(spw_status_r, bringup_done_r,
+                when x"10" => rd := status_word(spw_status_r, bringup_done_r, axil_err_r,
                                     not rxfifo_empty, not dm_tx_pending,
                                     selftest_pass_r, selftest_done_r,
                                     selftest_busy_r, link_running_i);
@@ -268,6 +278,7 @@ architecture rtl of spw_loopback_axi is
                 when x"30" => rd := std_logic_vector(to_unsigned(rx_pkt, 32));
                 when x"34" => rd(1 downto 0) := errinj_r;
                 when x"38" => rd := spw_tc_rx_r;  -- received time-code mirror
+                when x"3C" => rd := spw_version_r;  -- SpaceWire VERSION readback
                 when others => null;
             end case;
         end if;
@@ -275,6 +286,11 @@ architecture rtl of spw_loopback_axi is
     end function;
 
 begin
+
+    rd_ok <= '1' when m_axil_rresp = "00" else '0';
+    wr_ok <= '1' when m_axil_bresp = "00" else '0';
+    soft_reset_go <= '1' when (soft_reset_pulse = '1' or soft_reset_pending = '1')
+                              and mstate = M_STAT_AR else '0';
 
     -- output assignments
     s_axi_awready <= awready_s;
@@ -326,14 +342,18 @@ begin
                 wdata_m <= (others => '0'); wvalid_m <= '0'; bready_m <= '0';
                 araddr_m <= (others => '0'); arvalid_m <= '0'; rready_m <= '0';
                 spw_coreid_r <= (others => '0'); spw_status_r <= (others => '0');
+                spw_version_r <= (others => '0');
                 bringup_done_r <= '0';
+                axil_err_r <= '0';
                 errclr_pending <= '0';
                 spw_tc_rx_r <= (others => '0');
                 tc_send_pending <= '0';
+                soft_reset_pending <= '0';
             else
                 case mstate is
                     when M_RST =>
                         errclr_pending <= '1';  -- clear sticky errors once link is up
+                        axil_err_r     <= '0';  -- each bring-up starts fault-free
                         -- assert spw core reset first: flushes the core RX FIFO
                         -- and AXIS bridges so a recovery after a mid-stream error
                         -- starts from a clean datapath (no stale N-Chars).
@@ -402,13 +422,25 @@ begin
                             mstate    <= M_ID_AR;
                         end if;
                     when M_ID_AR =>
-                        if m_axil_arready = '1' then arvalid_m <= '0'; end if;
-                        mstate <= M_ID_R;
+                        -- advance only on the address handshake, so a late
+                        -- ARREADY cannot leave ARVALID high and read twice
+                        if m_axil_arready = '1' then
+                            arvalid_m <= '0';
+                            mstate    <= M_ID_R;
+                        end if;
                     when M_ID_R =>
                         if m_axil_rvalid = '1' then
-                            spw_coreid_r <= m_axil_rdata;
-                            rready_m     <= '0';
-                            mstate       <= M_STAT_AR;
+                            if rd_ok = '1' then spw_coreid_r <= m_axil_rdata; end if;
+                            araddr_m     <= SPW_REG_VERSION;
+                            arvalid_m    <= '1';
+                            mstate       <= M_VER_R;  -- rready stays high
+                        end if;
+                    when M_VER_R =>
+                        if m_axil_arready = '1' then arvalid_m <= '0'; end if;
+                        if m_axil_rvalid = '1' then
+                            if rd_ok = '1' then spw_version_r <= m_axil_rdata; end if;
+                            rready_m      <= '0';
+                            mstate        <= M_STAT_AR;
                         end if;
                     when M_STAT_AR =>
                         araddr_m  <= SPW_REG_STATUS;
@@ -418,10 +450,14 @@ begin
                     when M_STAT_R =>
                         if m_axil_arready = '1' then arvalid_m <= '0'; end if;
                         if m_axil_rvalid = '1' then
-                            spw_status_r   <= m_axil_rdata;
                             rready_m       <= '0';
-                            bringup_done_r <= '1';
-                            if (m_axil_rdata(2) = '1') and (errclr_pending = '1') then
+                            if rd_ok = '1' then
+                                spw_status_r <= m_axil_rdata;
+                                -- done only if no transfer of this bring-up failed
+                                if axil_err_r = '0' then bringup_done_r <= '1'; end if;
+                            end if;
+                            if (rd_ok = '1') and (m_axil_rdata(2) = '1') and
+                               (errclr_pending = '1') then
                                 -- link up after (re)bring-up: W1C-clear sticky errors once
                                 errclr_pending <= '0';
                                 awaddr_m  <= SPW_REG_ERROR;
@@ -480,22 +516,35 @@ begin
                     when M_TCRX_R =>
                         if m_axil_arready = '1' then arvalid_m <= '0'; end if;
                         if m_axil_rvalid = '1' then
-                            spw_tc_rx_r <= m_axil_rdata;
+                            if rd_ok = '1' then spw_tc_rx_r <= m_axil_rdata; end if;
                             rready_m    <= '0';
                             mstate      <= M_STAT_AR;
                         end if;
                     when others =>
                         mstate <= M_RST;
                 end case;
+                -- Any error response marks the bus faulty (sticky until M_RST).
+                if (m_axil_rvalid = '1' and rready_m = '1' and rd_ok = '0') or
+                   (m_axil_bvalid = '1' and bready_m = '1' and wr_ok = '0') then
+                    axil_err_r <= '1';
+                end if;
                 -- Latch a host time-code send request (pulse from the W FSM).
                 if tc_send_push = '1' then
                     tc_send_pending <= '1';
                 end if;
-                -- soft_reset must override the case's mstate assignment, so it
-                -- comes after the case (last signal assignment wins).
-                if soft_reset_pulse = '1' then
+                -- soft_reset waits for M_STAT_AR, where no AXI-Lite transaction
+                -- is outstanding, so it never abandons an accepted address or
+                -- an unconsumed response. It must override the case's
+                -- assignments (M_STAT_AR launches the STATUS read), so it comes
+                -- after the case (last signal assignment wins).
+                if soft_reset_go = '1' then
+                    soft_reset_pending <= '0';
                     mstate <= M_RST;
                     bringup_done_r <= '0';
+                    arvalid_m <= '0';
+                    rready_m <= '0';
+                elsif soft_reset_pulse = '1' then
+                    soft_reset_pending <= '1';
                 end if;
             end if;
         end if;
@@ -639,10 +688,11 @@ begin
                     -- START and soft reset abort the current run: the checker
                     -- stops at once (stale characters must never reach a
                     -- reseeded PRBS) and the next run starts from T_IDLE with a
-                    -- fresh flush. Soft reset keeps selftest_done_r, so an
+                    -- fresh flush. Soft reset (applied with the bring-up
+                    -- restart, soft_reset_go) keeps selftest_done_r, so an
                     -- unfinished run is re-run after bring-up and a finished
                     -- one-shot stays done.
-                    if (selftest_start_pulse = '1') or (soft_reset_pulse = '1') then
+                    if (selftest_start_pulse = '1') or (soft_reset_go = '1') then
                         tstate <= T_IDLE;
                         check_active <= '0';
                     end if;

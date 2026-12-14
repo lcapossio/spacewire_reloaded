@@ -18,8 +18,8 @@ wrappers (see [Vendor-specific parts](#vendor-specific-parts)).
 ## What it does
 
 - On power-up (or `KEY0`), the engine acts as the **AXI-Lite master**. It brings the link
-  up (`CONTROL`/`TXDIVCNT`), reads back the SpaceWire `CORE_ID` and polls
-  `STATUS`.
+  up (`CONTROL`/`TXDIVCNT`), reads back the SpaceWire `CORE_ID` and `VERSION`,
+  and polls `STATUS`.
 - It then runs the fabric **self-check**: 4 back-to-back packets of 16 PRBS
   bytes + EOP go out over the looped-back link and are checked on the way in
   (a dropped, duplicated or corrupted character fails the check).
@@ -184,7 +184,7 @@ matches the debug-core RTL in the build:
 `python -m pip install ./examples/arty_a7100t/fpgacapZero`.
 
 ```sh
-python examples/de25_nano/host_loopback_test.py              # identity, CORE_ID, self-check, data-mover, EIO
+python examples/de25_nano/host_loopback_test.py              # identity, CORE_ID, VERSION, self-check, data-mover, EIO
 python examples/de25_nano/host_loopback_test.py --inject     # transmit-side error injection + recovery
 python examples/de25_nano/host_loopback_test.py --timecode   # TimeCode loopback
 python examples/de25_nano/host_loopback_test.py --eep        # EEP vs EOP round-trip
@@ -206,8 +206,8 @@ Results measured on the board are listed under [Hardware results](#hardware-resu
 
 ## FPGA resource usage and timing
 
-Test conditions (2026-11-05, fpgacapZero main `3f26e61`; unchanged with `211d70a`,
-which changes none of the fpgacapZero files this build compiles): Quartus Prime Pro
+Test conditions (2026-12-13, core version 1.0.1 from PR #8, fpgacapZero main
+`211d70a`): Quartus Prime Pro
 26.1, `A5EB013BB23BE4SR1` (DE25-Nano; device timing models Preliminary), full
 compile (synthesis, place and route, timing analysis), `clk` constrained at 50
 MHz and JTAG TCK (`altera_reserved_tck`) at 24 MHz, generic RX/TX front ends
@@ -219,23 +219,25 @@ Whole design (SpaceWire core, loopback engine, fcapz debug cores, reset logic):
 
 | Build | ALMs | Registers | RAM blocks (bits) | DSP / PLL | Pins | `clk` setup / hold slack | `clk` Fmax | TCK Fmax |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Verilog | 3,572 / 46,800 | 6,133 | 5 (86,016) | 0 / 0 | 7 | +14.007 / +0.025 ns | 167 MHz | 49.7 MHz |
-| VHDL | 3,547 / 46,800 | 6,158 | 5 (86,016) | 0 / 0 | 7 | +14.571 / +0.030 ns | 184 MHz | 49.7 MHz |
+| Verilog | 3,594 / 46,800 | 6,177 | 5 (86,016) | 0 / 0 | 7 | +13.727 / +0.049 ns | 159 MHz | 49.7 MHz |
+| VHDL | 3,575 / 46,800 | 6,150 | 5 (86,016) | 0 / 0 | 7 | +15.027 / +0.035 ns | 201 MHz | 49.7 MHz |
 
 By entity (Quartus fitter "ALMs needed"):
 
 | Entity | Verilog ALMs / registers / M20K | VHDL ALMs / registers / M20K |
 | --- | --- | --- |
-| SpaceWire core (`spw_axi_top`) | 219 / 294 / 2 | 225 / 294 / 2 |
-| Loopback engine (`spw_loopback_axi`) | 583 / 550 / 0 | 543 / 542 / 0 |
-| fcapz debug (`de25_debug`: ELA 16 x 1024, EIO, EJTAG-AXI) | 2,682 / 4,841 / 3 | 2,693 / 4,841 / 3 |
+| SpaceWire core (`spw_axi_top`) | 224 / 294 / 2 | 232 / 294 / 2 |
+| Loopback engine (`spw_loopback_axi`) | 615 / 567 / 0 | 571 / 559 / 0 |
+| fcapz debug (`de25_debug`: ELA 16 x 1024, EIO, EJTAG-AXI) | 2,671 / 4,841 / 3 | 2,687 / 4,841 / 3 |
 
 The fcapz debug cores are most of the design. The SpaceWire core itself is about
-220 ALMs plus its two RX/TX FIFO RAMs. "ALMs needed" depends on how densely the
+225 ALMs plus its two RX/TX FIFO RAMs. "ALMs needed" depends on how densely the
 fitter packs: the previous compile (fpgacapZero `552958c`) needed about 3,200
 ALMs for the debug cores with almost the same register count (4,839). Fmax is the Quartus restricted Fmax of the
 slowest corner. The critical `clk` path is the engine's register-read mux
-(`r_addr` -> `s_axi_rdata`); Quartus only works to the 50 MHz requirement, so
+(`r_addr` -> `s_axi_rdata`) in the Verilog build, and a path inside the
+EJTAG-AXI bridge (burst length into its response FIFO) in the VHDL build. Quartus only
+works to the 50 MHz requirement, so
 Fmax moves between compiles (earlier compiles of nearly the same design reached
 151 to 233 MHz). The fcapz async-FIFO Gray-pointer crossings meet their 8 ns
 `set_max_skew` / `set_net_delay` bounds with at least 5.8 / 7.2 ns of slack. A full compile takes about 4.5 minutes on a 16-core machine
@@ -253,16 +255,21 @@ Re-verified on 2026-11-02 after the `syncdff` `d`/`q` port rename, with the same
 resources and timing as then, on 2026-11-03 with fpgacapZero v0.5.1
 (`3e91813`), on 2026-11-04 with fpgacapZero main (`552958c`), on 2026-11-05
 with fpgacapZero main (`3f26e61`), and on 2026-11-09 with fpgacapZero main
-(`211d70a`, cores and host from the submodule), the build whose resources and timing are listed above.
-Each time `host_loopback_test.py` (basic,
+(`211d70a`, cores and host from the submodule), on 2026-12-12 with core
+version 1.0.1 from PR #8, and on 2026-12-13 with the builds whose resources
+and timing are listed above. Each time `host_loopback_test.py` (basic,
 `--inject`, `--timecode`, `--eep`, `--loadfault`, `--stress 60` with 0
 PRBS/framing errors) and `ela_capture_demo.py` were run on each build: 14/14
-PASS. The table below is from 2026-10-12.
+PASS. Since 2026-12-13 the basic check also reads the core `VERSION` back
+over AXI-Lite; both builds returned `0x00010001` (1.0.1). That day the
+60-second soak looped back 3,489,030 (Verilog) and 3,489,598 (VHDL) packets,
+about 59.3M characters each, with 0 errors. The table below is from
+2026-10-12.
 
 | Check | Result |
 | --- | --- |
 | LEDs after configuration | all four lit (bring-up, link, self-check done, passed) |
-| Identity / `CORE_ID` / scratch | `SPWL`, `SPWR`, HDL fingerprint `V` / `H`, no aliasing at 0x100 |
+| Identity / `CORE_ID` / `VERSION` / scratch | `SPWL`, `SPWR`, HDL fingerprint `V` / `H`, no aliasing at 0x100 (`VERSION` checked since 2026-12-13) |
 | Power-on self-check | 4 packets x (16 PRBS + EOP): TX = RX = 68, 0 errors |
 | Host data-mover | 5-byte packet + EOP looped back intact |
 | EIO | `0x0F` (link, bring-up, done, pass) |

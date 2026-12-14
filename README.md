@@ -88,7 +88,7 @@ The AXI-Lite control/status block uses 32-bit little-endian registers in a 64-by
 | Offset | Name | Access | Reset | Description |
 | --- | --- | --- | --- | --- |
 | `0x00` | `CORE_ID` | RO | `0x53505752` | Core identifier, ASCII `SPWR`. |
-| `0x04` | `VERSION` | RO | `0x00010000` | Core version. |
+| `0x04` | `VERSION` | RO | `0x00010001` | Core version: bits `[31:16]` major, `[15:8]` minor, `[7:0]` patch, so `0x00010001` is 1.0.1. |
 | `0x08` | `CONTROL` | RW | `0x00000000` | Link control bits. |
 | `0x0C` | `STATUS` | RO | live | Link, FIFO, TimeCode, and error status. |
 | `0x10` | `TXDIVCNT` | RW | `0x00000000` | Run-state transmit divider, low byte only. The transmitted bit rate is the active TX clock divided by `TXDIVCNT + 1`. Startup uses the derived 10 Mbit/s divider instead. |
@@ -178,7 +178,7 @@ By default the core is a transparent TimeCode pipe (every received TimeCode emit
 
 The regression runs the shared AXI tests against the Verilog AXI modules with Icarus Verilog and the VHDL AXI modules with GHDL. AXI-Lite tests use `AxiLiteMaster` for register reads, writes, byte strobes, randomized status/control access, reset recovery, independent AW/W ordering, and channel backpressure. AXI-Stream tests use `AxiStreamSource` and `AxiStreamSink` with pause generators for ready/valid backpressure. The top-level regression loops the SpaceWire physical TX/RX pins back through the real `spwstream` core in both Verilog and VHDL, and covers EOP, EEP, empty packets, multiple back-to-back packets, packet-boundary stalls, reset during streaming, link disconnect/reconnect, and TimeCode transfer through AXI-Lite. It also checks two SpaceWire-semantic properties: that the core is a transparent TimeCode pipe (it forwards any time value verbatim — repeats, wraps, and jumps — with no hardware "previous+1" filter and no master counter, the increment policy being a host concern, and only while the link is in Run state), and that sustained RX backpressure which fills the RX FIFO drives credit-based flow control without losing, duplicating, or reordering any byte once the consumer resumes.
 
-The top-level suite mirrors the original `spwlink_tb_all` configuration sweep: it preserves the original clock, divider, RX implementation, RX chunk, TX implementation, and input-rate table, then runs all 23 configurations through the AXI wrapper in both languages. Loopback-compatible configurations use physical SpaceWire TX/RX loopback through the real core; the high-speed transmitter-only configurations use a cocotb SpaceWire line driver that idles through startup, sends NULLs/FCTs like the original VHDL bench, and checks TX bit timing on the DUT output pins. The external line-driver regression also injects disconnect, double-ESC, parity, and credit-error conditions and checks the AXI-visible sticky error bits, both singly and as a back-to-back burst that re-links cleanly after each of the four error types in succession.
+The top-level suite mirrors the original `spwlink_tb_all` configuration sweep: it preserves the original clock, divider, RX implementation, RX chunk, TX implementation, and input-rate table, then runs all 23 configurations through the AXI wrapper in both languages. Loopback-compatible configurations use physical SpaceWire TX/RX loopback through the real core; the high-speed transmitter-only configurations use a cocotb SpaceWire line driver that idles through startup, sends NULLs/FCTs like the original VHDL bench, and checks TX bit timing on the DUT output pins. The external line-driver regression also injects disconnect, double-ESC, parity, and credit-error conditions and checks the AXI-visible sticky error bits, both singly and as a back-to-back burst that re-links cleanly after each of the four error types in succession. During link initialization, an unexpected N-Char restarts bring-up without setting the sticky credit error or interrupt. In Run, an FCT that would raise transmit credit above 56 triggers credit-error recovery without increasing the count.
 
 The receive bridge (`spw_axis_rx`) presents `m_axis` through a 1-deep registered (skid) stage whose holding register is reset only by the AXI bus reset, not by the `CONTROL[0]` core soft reset. This keeps AXI-Stream compliant when software soft-resets the core mid-stream: a beat already presented on `m_axis` holds (`TVALID` asserted, payload stable) until `TREADY`, rather than being retracted by the core RX-FIFO flush. The `m_axis_tvalid_not_retracted_by_soft_reset` regression covers it in both languages.
 
@@ -192,6 +192,18 @@ The second layer is the `cocotbext-axi` fork's built-in handshake checker (`chec
 
 Conformance is checked directly against the transmitted character stream. A cocotb SpaceWire monitor decodes the DUT's `spw_do`/`spw_so` output (a port of the `spwrecv` bit decoder) and the external-line suite asserts: the core emits at least one NULL before any FCT and at least one FCT before reaching Run, and no N-Char/Time-Code before that first FCT (the Rev.1 "Sent NULL"/"Sent FCT" gating); the transmit character priority (a requested Time-Code preempts queued data — Time-Code > N-Char); flow control grants exactly eight N-Chars per received FCT, and EOP/EEP consume credit like data (an undrained EOP burst raises `errcred`); and that random line noise never carries the link to Run — the FSM advances only on decoded NULL/FCT characters (auto-start uses `gotNULL`; raw bit activity, `gotBit`, only feeds the disconnect timer, never the Run transition).
 
+The [independent SpaceWire Light verification suite](https://github.com/Talha-Dmr/spacewire-light-verification) by Talha Demir also runs in CI against Reloaded's generic receive and transmit paths. All 17 upstream tests must pass with a 20 MHz system clock, a 10 Mbit/s peer and 64-entry FIFOs in each HDL. The link-start and disconnect timing tests also run at 40 and 100 MHz. The generic receive path budgets four system-clock cycles for D/S activity detection and timer reload, with a minimum reload count of 727 ns rounded up to whole system clocks. The upstream discard test characterizes the packet tail sent when a link-disable pulse cancels a pending discard.
+
+The same CI job checks the generic receiver across five D/S phases at 20 MHz in both HDLs. The link must stay in Run when D/S transitions resume after a 700 ns or 725 ns gap. During sustained silence, the receiver must raise `errdisc` between 727 and 1,000 ns after the last physical D/S transition.
+
+The Arty regression drives the Verilog board top at 100 MHz and checks that the link stays in Run through 170 ns and 700 ns D/S gaps from a 10 Mbit/s peer.
+
+Run the same pinned suite locally after installing the regression dependencies:
+
+    git clone https://github.com/Talha-Dmr/spacewire-light-verification.git build/talha_spw_verification
+    git -C build/talha_spw_verification checkout --detach eb00dd6ff0b5e63603640f1a4374e383599c082a
+    python -m tests.cocotb.run_talha_verification build/talha_spw_verification
+
 ### Coverage
 
 Functional coverage is measured explicitly: `axi_top_external_line_functional_coverage` drives one comprehensive scenario and records a cover-point set — link bring-up reaching `started`/`connecting`/`running`, recovery after an error, all four link errors (`errdisc`/`errpar`/`erresc`/`errcred`), received data character, EOP, EEP, and TimeCode — then prints a coverage report (`covered 12/12 cover-points`) and fails if any point is missed, in both Verilog and VHDL. This is cover-point (functional) coverage, which the Icarus/GHDL flow supports.
@@ -203,7 +215,7 @@ RTL line coverage is measured separately with Verilator: `python3 tests/cocotb/v
 [`examples/arty_a7100t/`](examples/arty_a7100t/) is a complete hardware-validation design for the Digilent Arty A7-100T (`xc7a100tcsg324-1`). A single `spw_axi_top` link is run in loopback and verified over JTAG with [fpgacapZero](https://github.com/lcapossio/fpgacapZero) ("fcapz"), which is pulled in as a git submodule. The example ships in both Verilog and VHDL.
 
 - Loopback is internal (`spw_do/spw_so` wired to `spw_di/spw_si` inside the FPGA) or external through Pmod JA, selected by the `LOOPBACK_INTERNAL` generic/parameter.
-- A small engine (`spw_loopback_axi`) is the AXI-Lite master that brings the link up and reads back the SpaceWire `CORE_ID`, owns the N-Char AXI-Stream for a fabric self-check and a host data-mover, and presents an AXI4 register file to the fpgacapZero EJTAG-AXI bridge. Two ELAs capture the SpaceWire D/S lines and the received byte; two EIOs and the LEDs mirror link/self-check status.
+- A small engine (`spw_loopback_axi`) is the AXI-Lite master that brings the link up and reads back the SpaceWire `CORE_ID` and `VERSION`, owns the N-Char AXI-Stream for a fabric self-check and a host data-mover, and presents an AXI4 register file to the fpgacapZero EJTAG-AXI bridge. Two ELAs capture the SpaceWire D/S lines and the received byte; two EIOs and the LEDs mirror link/self-check status.
 - The same cocotb test drives the engine over its AXI4 slave (exactly as fcapz does) and passes against both the Verilog (Icarus) and VHDL (GHDL) builds; the `fcapz` host script repeats the checks on real hardware.
 
 See [`examples/arty_a7100t/README.md`](examples/arty_a7100t/README.md) for the register map, build, simulation, and hardware-verification steps, plus resource/timing numbers.
@@ -214,7 +226,7 @@ See [`examples/arty_a7100t/README.md`](examples/arty_a7100t/README.md) for the r
 
 - One `spw_axi_top` link in internal loopback, clocked from the board's 50 MHz `CLOCK1_50`, running at 10 Mbit/s (generic RX/TX front ends).
 - After configuration (or `KEY0`), the engine brings the link up over AXI-Lite and runs the fabric self-check on its own; `LEDR0`-`LEDR3` show bring-up, link running, self-check done and passed (all four lit = pass). No host is needed.
-- With a host, the Arty example's fpgacapZero checks run unchanged over the on-board USB-Blaster III (fcapz `usb_blaster` backend, Quartus `quartus_stp`): identity and `CORE_ID`, self-check counters, host data-mover, TimeCodes, EEP, error injection, fault under load, a PRBS soak and an ELA capture of the D/S lines.
+- With a host, the Arty example's fpgacapZero checks run unchanged over the on-board USB-Blaster III (fcapz `usb_blaster` backend, Quartus `quartus_stp`): identity, `CORE_ID` and `VERSION`, self-check counters, host data-mover, TimeCodes, EEP, error injection, fault under load, a PRBS soak and an ELA capture of the D/S lines.
 - A board-level cocotb test drives only the real pins (clock, keys) and checks the LEDs, for Verilog (Icarus) and VHDL (GHDL); it is part of `python build.py test`.
 - `python build.py quartus` compiles to a `.sof`; `--program` also programs the board over JTAG.
 
@@ -242,12 +254,12 @@ Four views are reported: vendor place-and-route numbers from Vivado (Artix-7), Q
 
 | Config | Source | LUTs | FFs | BRAM (RAMB18) | DSP | System `clk` Fmax |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| generic RX/TX, 20 MHz | Verilog | 365 | 369 | 2 | 0 | 175 MHz |
-| generic RX/TX, 20 MHz | VHDL-derived | 358 | 369 | 2 | 0 | 181 MHz |
-| fast RX/TX, 50/100 MHz | Verilog | 525 | 548 | 2 | 0 | 171 MHz |
-| fast RX/TX, 50/100 MHz | VHDL-derived | 538 | 548 | 2 | 0 | 169 MHz |
+| generic RX/TX, 20 MHz | Verilog | 373 | 369 | 2 | 0 | 163 MHz |
+| generic RX/TX, 20 MHz | VHDL-derived | 367 | 369 | 2 | 0 | 174 MHz |
+| fast RX/TX, 50/100 MHz | Verilog | 522 | 546 | 2 | 0 | 174 MHz |
+| fast RX/TX, 50/100 MHz | VHDL-derived | 527 | 547 | 2 | 0 | 168 MHz |
 
-The core is small — a few hundred LUTs/FFs and one block-RAM tile (the two RAMB18 are the RX and TX N-Char FIFOs), no DSP — and the two language sources track each other closely. The system-clock domain reaches ~170-180 MHz on this -1 part, comfortably above every SpaceWire operating point (the generic configuration targets a 20 MHz system clock; the fast configuration targets 50 MHz). In the fast configuration the oversampling receive and fast transmit domains close even higher (`rxclk` ~277 MHz, `txclk` ~290-305 MHz), so the system clock is the limiter. These are out-of-context core numbers (no I/O buffers or board constraints); the full-chip Arty design, including the fpgacapZero debug infrastructure, is reported in [`examples/arty_a7100t/README.md`](examples/arty_a7100t/README.md).
+The core is small — a few hundred LUTs/FFs and one block-RAM tile (the two RAMB18 are the RX and TX N-Char FIFOs), no DSP — and the two language sources track each other closely. The system-clock domain reaches 163-174 MHz on this -1 part, comfortably above every SpaceWire operating point (the generic configuration targets a 20 MHz system clock; the fast configuration targets 50 MHz). In the fast configuration the oversampling receive and fast transmit domains close even higher (`rxclk` ~259-285 MHz, `txclk` ~312-314 MHz), so the system clock is the limiter. These are out-of-context core numbers (no I/O buffers or board constraints); the full-chip Arty design, including the fpgacapZero debug infrastructure, is reported in [`examples/arty_a7100t/README.md`](examples/arty_a7100t/README.md).
 
 ### Quartus place-and-route (Agilex 5, full DE25-Nano design)
 
@@ -255,10 +267,10 @@ The complete DE25-Nano example (`spw_axi_top` in the generic configuration, the 
 
 | Source | Whole design ALMs | Registers | RAM blocks (bits) | DSP | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (ALMs / registers / M20K) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 3,572 / 46,800 | 6,133 | 5 (86,016) | 0 | +14.007 / +0.025 ns | 167 MHz | 219 / 294 / 2 |
-| VHDL | 3,547 / 46,800 | 6,158 | 5 (86,016) | 0 | +14.571 / +0.030 ns | 184 MHz | 225 / 294 / 2 |
+| Verilog | 3,594 / 46,800 | 6,177 | 5 (86,016) | 0 | +13.727 / +0.049 ns | 159 MHz | 224 / 294 / 2 |
+| VHDL | 3,575 / 46,800 | 6,150 | 5 (86,016) | 0 | +15.027 / +0.035 ns | 201 MHz | 232 / 294 / 2 |
 
-Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 220 ALMs plus its two FIFO RAMs. The `clk` Fmax is set by the example engine's register-read mux, not the SpaceWire core, and since Quartus only works to the 50 MHz requirement it varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
+Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 225 ALMs plus its two FIFO RAMs. The worst `clk` path is outside the SpaceWire core: the example engine's register-read mux in the Verilog build, and a path inside the debug core's EJTAG-AXI bridge (burst length into its response FIFO) in the VHDL build. Quartus only works to the 50 MHz requirement, so Fmax varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
 
 ### Libero place-and-route (PolarFire SoC, full Discovery Kit design)
 
@@ -266,8 +278,8 @@ The complete Discovery Kit example (`spw_axi_top` in the generic configuration, 
 
 | Source | Whole design 4LUT | DFF | uSRAM / LSRAM | Math | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (4LUT / DFF / LSRAM) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 4,925 / 93,516 | 3,677 | 15 / 5 | 0 | +12.807 / +0.068 ns | 192 MHz | 554 / 337 / 2 |
-| VHDL | 4,896 / 93,516 | 3,669 | 15 / 5 | 0 | +12.716 / +0.066 ns | 190 MHz | 559 / 337 / 2 |
+| Verilog | 4,944 / 93,516 | 3,694 | 15 / 5 | 0 | +13.109 / +0.066 ns | 186 MHz | 562 / 337 / 2 |
+| VHDL | 4,939 / 93,516 | 3,686 | 15 / 5 | 0 | +12.750 / +0.068 ns | 190 MHz | 566 / 337 / 2 |
 
 As on Agilex 5, the fpgacapZero debug cores are most of the area (about 3,400 LUTs); the `clk` Fmax is set by the example engine's register-read mux. Per-block numbers and the TCK timing are in [`examples/mpfs_disco_kit/README.md`](examples/mpfs_disco_kit/README.md).
 
@@ -279,7 +291,7 @@ For fast language-parity trend tracking without a vendor tool, CI runs:
 python scripts/synth_resource_compare.py
 ```
 
-These are hierarchical Yosys primitive-cell counts after `proc`, `memory`, and `opt`, with a `ltp` critical-path logic-level count — **not** vendor LUT/FF/RAM numbers (the RAM-backed FIFOs appear here as flip-flops rather than block RAM, which is why the cell/FF counts dwarf the Vivado numbers above). They are cheap to compute in CI and track VHDL/Verilog divergence. The report below was generated with GHDL 4.1.0 and Yosys 0.33 in WSL on 2026-07-07.
+These are hierarchical Yosys primitive-cell counts after `proc`, `memory`, and `opt`, with a `ltp` critical-path logic-level count — **not** vendor LUT/FF/RAM numbers (the RAM-backed FIFOs appear here as flip-flops rather than block RAM, which is why the cell/FF counts dwarf the Vivado numbers above). They are cheap to compute in CI and track VHDL/Verilog divergence. The report below was generated with GHDL 4.1.0 and Yosys 0.33 in WSL on 2026-12-12.
 
 | Block | Config | Source | Cells | FF cells | Wires | Wire bits | Memories | Memory bits | Critical path levels |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -289,10 +301,10 @@ These are hierarchical Yosys primitive-cell counts after `proc`, `memory`, and `
 | AXI-Stream RX bridge | leaf | VHDL-derived | 15 | 3 | 34 | 76 | 0 | 0 | 7 |
 | AXI-Lite register block | 8-bit address | Verilog | 107 | 24 | 142 | 658 | 0 | 0 | 27 |
 | AXI-Lite register block | 8-bit address | VHDL-derived | 157 | 24 | 342 | 1535 | 0 | 0 | 62 |
-| AXI top wrapper | generic RX/TX, 20 MHz | Verilog | 82707 | 36957 | 50213 | 117267 | 0 | 0 | 473 |
-| AXI top wrapper | generic RX/TX, 20 MHz | VHDL-derived | 82753 | 36940 | 51226 | 123672 | 0 | 0 | 524 |
-| AXI top wrapper | fast RX/TX, 50/100 MHz | Verilog | 83152 | 37081 | 50736 | 118550 | 0 | 0 | 614 |
-| AXI top wrapper | fast RX/TX, 50/100 MHz | VHDL-derived | 83132 | 37020 | 52420 | 129958 | 0 | 0 | 824 |
+| AXI top wrapper | generic RX/TX, 20 MHz | Verilog | 82709 | 36957 | 50215 | 117274 | 0 | 0 | 473 |
+| AXI top wrapper | generic RX/TX, 20 MHz | VHDL-derived | 82756 | 36940 | 51231 | 123642 | 0 | 0 | 525 |
+| AXI top wrapper | fast RX/TX, 50/100 MHz | Verilog | 83154 | 37081 | 50738 | 118557 | 0 | 0 | 614 |
+| AXI top wrapper | fast RX/TX, 50/100 MHz | VHDL-derived | 83135 | 37020 | 52425 | 129928 | 0 | 0 | 825 |
 
 ## License and Credits
 

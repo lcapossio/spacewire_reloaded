@@ -46,6 +46,7 @@ VERILOG_SOURCES = [
     "rtl/verilog/spw_axi_lite_regs.v",
     "rtl/verilog/spw_axi_top.v",
     "examples/arty_a7100t/rtl/spw_loopback_axi.v",
+    "examples/arty_a7100t/tb/axil_stall_shim.v",
     "examples/arty_a7100t/tb/spw_loopback_sim_top.v",
     # DE25-Nano top with its vendor-wrapper sim stubs. The Quartus-only wrappers
     # (examples/de25_nano/rtl/intel/: Altera Reset Release IP, fcapz Intel
@@ -177,6 +178,7 @@ VHDL_GROUPS = [
             "rtl/vhdl/spw_axi_lite_regs.vhd",
             "rtl/vhdl/spw_axi_top.vhd",
             "examples/arty_a7100t/rtl/spw_loopback_axi.vhd",
+            "examples/arty_a7100t/tb/axil_stall_shim.vhd",
             "examples/arty_a7100t/tb/spw_loopback_sim_top.vhd",
         ],
     ),

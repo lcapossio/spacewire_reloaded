@@ -6,7 +6,7 @@ import inspect
 import os
 
 import cocotb
-from cocotb.triggers import Edge, First, RisingEdge, Timer, with_timeout
+from cocotb.triggers import Edge, FallingEdge, First, ReadOnly, RisingEdge, Timer, with_timeout
 from cocotb.utils import get_sim_time
 from cocotbext.axi import (
     AxiLiteBus,
@@ -38,6 +38,7 @@ REG_STATUS = 0x0C
 REG_TXDIVCNT = 0x10
 REG_TIMECODE_TX = 0x14
 REG_ERROR = 0x1C
+REG_IRQ_ENABLE = 0x20
 
 ERR_DISC = 0x1
 ERR_PAR = 0x2
@@ -479,13 +480,95 @@ async def axi_top_external_line_reports_parity_error(dut):
 
 
 @cocotb.test()
-async def axi_top_external_line_reports_credit_error(dut):
-    axil, line = await setup_default_external_dut(dut)
+async def axi_top_external_line_ignores_credit_error_during_initialization(dut):
+    for clock in (dut.clk, dut.rxclk, dut.txclk):
+        cocotb.start_soon(run_clock(clock, 20.0e6))
+    initialize_inputs(dut)
+    await reset_dut(dut)
+
+    axil = AxiLiteMaster(AxiLiteBus.from_prefix(dut, "s_axi"), dut.clk, dut.rst)
+    await axil.write_dword(REG_IRQ_ENABLE, 1)
+    assert await axil.read_dword(REG_CONTROL) == 0
+
+    line = SpaceWireLineDriver(dut.spw_di_ext, dut.spw_si_ext, 10.0e6)
+    line.reset()
+    # At 20 MHz, the receive path is enabled 6.4 us after reset, in ErrorWait.
+    await Timer(8, unit="us")
+    await FallingEdge(dut.clk)
+    await line.null()
+    await line.null()
+    await line.data_char(0x5A)
+    await line.null()  # supplies the parity/control bits that finish decoding the data
+
+    assert (await read_status(axil)) & 0x7 == 0
+    assert (await axil.read_dword(REG_ERROR)) == 0
+    assert int(dut.irq.value) == 0
+
+    # Keep the peer alive and request link start. A receiver that missed the
+    # N-Char would finish its original ErrorWait during these first 12 NULLs.
+    await axil.write_dword(REG_CONTROL, 0x4)
     for _ in range(12):
+        await line.null()
+        assert (await read_status(axil)) & 0x7 == 0, "initialization did not restart"
+
+    for _ in range(32):
+        await line.null()
+        if (await read_status(axil)) & 0x2:
+            break
+    else:
+        raise AssertionError("link did not recover to Connecting")
+    await line.fct()
+    await line.null()
+    await wait_running(axil, dut.clk, cycles=16)
+    assert (await axil.read_dword(REG_ERROR)) == 0
+    assert int(dut.irq.value) == 0
+
+
+async def collect_tx_credit_on_error(dut, link):
+    for _ in range(20):
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        if int(link.linko_errcred.value):
+            return int(link.tx_credit.value)
+    raise AssertionError("excess FCT did not raise the registered credit error")
+
+
+@cocotb.parametrize(send_byte=(False, True))
+async def axi_top_external_line_reports_credit_error(dut, send_byte):
+    axil, line = await setup_default_external_dut(dut)
+    # The startup helper has already sent two FCTs, with the second pending decode.
+    for _ in range(5):
         await line.fct()
-    error = await wait_error(axil, dut.clk, ERR_CRED)
-    assert error & ERR_CRED
-    await wait_not_running(axil, dut.clk)
+    await line.null()
+    assert await axil.read_dword(REG_ERROR) == 0  # the 48 -> 56 grant is valid
+
+    expected_credit = 56
+    if send_byte:
+        # One N-Char consumes one credit. Keep the peer active while it is sent.
+        await FallingEdge(dut.clk)
+        dut.s_axis_tdata.value = 0x5A
+        dut.s_axis_tvalid.value = 1
+        await RisingEdge(dut.clk)
+        assert int(dut.s_axis_tready.value) == 1
+        await FallingEdge(dut.clk)
+        dut.s_axis_tvalid.value = 0
+        for _ in range(3):
+            await line.null()
+        expected_credit = 55
+
+    # GHDL checks the private counter with the RTL simulation assertion.
+    credit_at_error = None
+    if cocotb.SIM_NAME.startswith("Icarus Verilog"):
+        link = dut.dut_inst.core_inst.link_inst
+        assert int(link.tx_credit.value) == expected_credit
+        credit_at_error = cocotb.start_soon(collect_tx_credit_on_error(dut, link))
+
+    await line.fct()
+    await line.null()  # supplies the parity/control bits that finish decoding the FCT
+    assert (await wait_error(axil, dut.clk, ERR_CRED, cycles=16)) & ERR_CRED
+    await wait_not_running(axil, dut.clk, cycles=16)
+    if credit_at_error is not None:
+        assert await credit_at_error == expected_credit
 
 
 def frame_len(frame):

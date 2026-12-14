@@ -24,7 +24,7 @@ module spw_axi_top #(
     parameter        STRICT_TIMECODES = 0,
     parameter        AXI_ADDR_WIDTH = 8,
     parameter [31:0] CORE_ID = 32'h53505752,
-    parameter [31:0] VERSION = 32'h00010000
+    parameter [31:0] VERSION = 32'h00010001
 ) (
     input  wire                      clk,
     input  wire                      rxclk,

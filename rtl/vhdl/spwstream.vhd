@@ -1,4 +1,7 @@
 --
+--  Original author: Joris van Rantwijk
+--  Maintained by Leonardo Capossio - bard0 design - 2026
+--
 --  SpaceWire core with character-stream interface.
 --
 --  This entity provides a SpaceWire core with a character-stream interface.
@@ -18,6 +21,7 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
+use ieee.math_real.ceil;
 use ieee.math_real.floor;
 use work.spwpkg.all;
 
@@ -202,8 +206,22 @@ architecture spwstream_arch of spwstream is
     -- Reset time (6.4 us) in system clocks
     constant reset_time:        integer := integer(sysfreq * 6.4e-6);
 
-    -- Disconnect time (850 ns) in system clocks
-    constant disconnect_time:   integer := integer(sysfreq * 850.0e-9);
+    function maximum(a, b: integer) return integer is
+    begin
+        if a > b then
+            return a;
+        end if;
+        return b;
+    end function;
+
+    -- Budget four pipeline clocks without expiring between activity pulses less than 727 ns apart.
+    constant disconnect_time_nominal: integer := integer(sysfreq * 850.0e-9);
+    constant generic_rx_disconnect_min: integer := integer(ceil(sysfreq * 727.0 / 1.0e9));
+    type impl_to_integer_type is array(spw_implementation_type) of integer;
+    constant rx_disconnect_time: impl_to_integer_type := (
+        impl_generic => maximum(disconnect_time_nominal - 4, generic_rx_disconnect_min),
+        impl_fast => disconnect_time_nominal);
+    constant disconnect_time: integer := rx_disconnect_time(rximpl);
 
     -- Initial tx clock scaler (10 Mbit).
     type impl_to_real_type is array(spw_implementation_type) of real;

@@ -29,6 +29,7 @@ ERRCOUNT    = 0x2C
 PKTCOUNT    = 0x30
 ERRINJ      = 0x34
 TIMECODE    = 0x38
+SPW_VERSION = 0x3C
 
 TC_VALID    = 1 << 31   # TIMECODE read: a time-code was received
 # RXDATA / TXDATA beat fields
@@ -52,6 +53,7 @@ ST_SELFTEST_BUSY = 1 << 1
 ST_SELFTEST_DONE = 1 << 2
 ST_SELFTEST_PASS = 1 << 3
 ST_BRINGUP_DONE  = 1 << 6
+ST_AXIL_ERR      = 1 << 7   # sticky: a core AXI-Lite transfer got an error response
 
 # CTRL bits
 CTRL_SELFTEST_EN   = 1 << 0
@@ -172,14 +174,14 @@ async def reset(dut):
 
 @cocotb.test()
 async def test_loopback_selftest(dut):
-    """Identity, AXI-Lite CORE_ID readback, link bring-up, fabric self-check."""
+    """Identity, AXI-Lite CORE_ID and VERSION readback, link bring-up, self-check."""
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await reset(dut)
 
     assert await axi_read(dut, EXAMPLE_ID) == 0x5350574C, "example ID mismatch"
     ver = await axi_read(dut, EXAMPLE_VER)
     # low byte is an ASCII HDL fingerprint ('V'=Verilog, 'H'=VHDL)
-    assert (ver >> 8) == 0x000100, f"example version mismatch {ver:#010x}"
+    assert (ver >> 8) == 0x000101, f"example version mismatch {ver:#010x}"
     assert (ver & 0xFF) in (ord("V"), ord("H")), f"unknown HDL tag {ver:#010x}"
 
     # Scratch register R/W sanity (what a host 'probe' would do first).
@@ -189,6 +191,8 @@ async def test_loopback_selftest(dut):
     # The engine auto-brings up the link via AXI-Lite; CORE_ID is read back.
     await poll_until(dut, STATUS, ST_BRINGUP_DONE)
     assert await axi_read(dut, SPW_COREID) == 0x53505752, "spw CORE_ID readback wrong"
+    spw_ver = await axi_read(dut, SPW_VERSION)
+    assert spw_ver == 0x00010001, f"spw VERSION readback wrong {spw_ver:#010x}"
 
     # Link establishes in loopback, then the fabric self-check runs.
     await poll_until(dut, STATUS, ST_LINK_RUNNING)

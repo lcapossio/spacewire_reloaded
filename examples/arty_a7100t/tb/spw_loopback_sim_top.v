@@ -11,7 +11,12 @@
 
 `timescale 1ns/1ps
 
-module spw_loopback_sim_top (
+module spw_loopback_sim_top #(
+    parameter integer STALL       = 0,   // AXI-Lite handshake stall cycles (tb/axil_stall_shim.v)
+    parameter integer ERR_RD_ADDR = -1,  // one-shot error injection, see tb/axil_stall_shim.v
+    parameter integer ERR_WR_ADDR = -1,
+    parameter integer ERR_SKIP    = 0
+) (
     input  wire        clk,
     input  wire        rst,
 
@@ -55,6 +60,13 @@ module spw_loopback_sim_top (
     wire [1:0]  cs_bresp, cs_rresp;
     wire        cs_awvalid, cs_awready, cs_wvalid, cs_wready;
     wire        cs_bvalid, cs_bready, cs_arvalid, cs_arready, cs_rvalid, cs_rready;
+    // core side of the stall shim (cs_* is the engine side)
+    wire [7:0]  ss_awaddr, ss_araddr;
+    wire [31:0] ss_wdata, ss_rdata;
+    wire [3:0]  ss_wstrb;
+    wire [1:0]  ss_bresp, ss_rresp;
+    wire        ss_awvalid, ss_awready, ss_wvalid, ss_wready;
+    wire        ss_bvalid, ss_bready, ss_arvalid, ss_arready, ss_rvalid, ss_rready;
 
     wire [7:0]  tx_tdata, rx_tdata;
     wire        tx_tvalid, tx_tready, tx_tlast;
@@ -67,14 +79,14 @@ module spw_loopback_sim_top (
         .RXIMPL(0), .TXIMPL(0), .RXCHUNK(1),
         .RXFIFOSIZE_BITS(11), .TXFIFOSIZE_BITS(11),
         .AXI_ADDR_WIDTH(8),
-        .CORE_ID(32'h53505752), .VERSION(32'h00010000)
+        .CORE_ID(32'h53505752), .VERSION(32'h00010001)
     ) u_spw (
         .clk(clk), .rxclk(clk), .txclk(clk), .rst(rst),
-        .s_axi_awaddr(cs_awaddr), .s_axi_awvalid(cs_awvalid), .s_axi_awready(cs_awready),
-        .s_axi_wdata(cs_wdata), .s_axi_wstrb(cs_wstrb), .s_axi_wvalid(cs_wvalid), .s_axi_wready(cs_wready),
-        .s_axi_bresp(cs_bresp), .s_axi_bvalid(cs_bvalid), .s_axi_bready(cs_bready),
-        .s_axi_araddr(cs_araddr), .s_axi_arvalid(cs_arvalid), .s_axi_arready(cs_arready),
-        .s_axi_rdata(cs_rdata), .s_axi_rresp(cs_rresp), .s_axi_rvalid(cs_rvalid), .s_axi_rready(cs_rready),
+        .s_axi_awaddr(ss_awaddr), .s_axi_awvalid(ss_awvalid), .s_axi_awready(ss_awready),
+        .s_axi_wdata(ss_wdata), .s_axi_wstrb(ss_wstrb), .s_axi_wvalid(ss_wvalid), .s_axi_wready(ss_wready),
+        .s_axi_bresp(ss_bresp), .s_axi_bvalid(ss_bvalid), .s_axi_bready(ss_bready),
+        .s_axi_araddr(ss_araddr), .s_axi_arvalid(ss_arvalid), .s_axi_arready(ss_arready),
+        .s_axi_rdata(ss_rdata), .s_axi_rresp(ss_rresp), .s_axi_rvalid(ss_rvalid), .s_axi_rready(ss_rready),
         .s_axis_tdata(tx_tdata), .s_axis_tvalid(tx_tvalid), .s_axis_tready(tx_tready),
         .s_axis_tlast(tx_tlast), .s_axis_tuser(tx_tuser),
         .m_axis_tdata(rx_tdata), .m_axis_tvalid(rx_tvalid), .m_axis_tready(rx_tready),
@@ -83,8 +95,23 @@ module spw_loopback_sim_top (
         .spw_di(spw_di), .spw_si(spw_si), .spw_do(spw_do), .spw_so(spw_so)
     );
 
+    axil_stall_shim #(.STALL(STALL), .ERR_RD_ADDR(ERR_RD_ADDR), .ERR_WR_ADDR(ERR_WR_ADDR),
+                      .ERR_SKIP(ERR_SKIP)) u_stall (
+        .clk(clk), .rst(rst),
+        .m_awaddr(cs_awaddr), .m_awvalid(cs_awvalid), .m_awready(cs_awready),
+        .m_wdata(cs_wdata), .m_wstrb(cs_wstrb), .m_wvalid(cs_wvalid), .m_wready(cs_wready),
+        .m_bresp(cs_bresp), .m_bvalid(cs_bvalid), .m_bready(cs_bready),
+        .m_araddr(cs_araddr), .m_arvalid(cs_arvalid), .m_arready(cs_arready),
+        .m_rdata(cs_rdata), .m_rresp(cs_rresp), .m_rvalid(cs_rvalid), .m_rready(cs_rready),
+        .s_awaddr(ss_awaddr), .s_awvalid(ss_awvalid), .s_awready(ss_awready),
+        .s_wdata(ss_wdata), .s_wstrb(ss_wstrb), .s_wvalid(ss_wvalid), .s_wready(ss_wready),
+        .s_bresp(ss_bresp), .s_bvalid(ss_bvalid), .s_bready(ss_bready),
+        .s_araddr(ss_araddr), .s_arvalid(ss_arvalid), .s_arready(ss_arready),
+        .s_rdata(ss_rdata), .s_rresp(ss_rresp), .s_rvalid(ss_rvalid), .s_rready(ss_rready)
+    );
+
     spw_loopback_axi #(
-        .EXAMPLE_ID(32'h5350574C), .EXAMPLE_VER(32'h00010056), // 'V' = Verilog
+        .EXAMPLE_ID(32'h5350574C), .EXAMPLE_VER(32'h00010156), // 'V' = Verilog
         .LINK_TXDIVCNT(8'd9), .SELFTEST_LEN(8'd16)
     ) u_engine (
         .clk(clk), .rst(rst),

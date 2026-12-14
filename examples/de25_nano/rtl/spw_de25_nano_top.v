@@ -130,7 +130,7 @@ module spw_de25_nano_top #(
         .TXFIFOSIZE_BITS(11),
         .AXI_ADDR_WIDTH(8),
         .CORE_ID(32'h53505752),  // "SPWR"
-        .VERSION(32'h00010000)
+        .VERSION(32'h00010001)
     ) u_spw (
         .clk(clk_sys), .rxclk(rxclk), .txclk(txclk), .rst(rst),
         .s_axi_awaddr(cs_awaddr), .s_axi_awvalid(cs_awvalid), .s_axi_awready(cs_awready),
@@ -152,7 +152,7 @@ module spw_de25_nano_top #(
     // ====================================================================
     spw_loopback_axi #(
         .EXAMPLE_ID(32'h5350574C),   // "SPWL"
-        .EXAMPLE_VER(32'h00010056),  // low byte 'V' = Verilog build fingerprint
+        .EXAMPLE_VER(32'h00010156),  // low byte 'V' = Verilog build fingerprint
         .LINK_TXDIVCNT(LINK_TXDIVCNT[7:0]),
         .SELFTEST_LEN(8'd16)
     ) u_engine (

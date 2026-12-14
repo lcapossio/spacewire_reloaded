@@ -5,7 +5,8 @@
 """fpgacapZero (fcapz) host verification of the Arty A7-100T SpaceWire loopback.
 
 Talks to the programmed board over JTAG and checks, end to end:
-  * example identity and the SpaceWire CORE_ID read back through AXI-Lite,
+  * example identity and the SpaceWire CORE_ID and VERSION read back through
+    AXI-Lite,
   * automatic link bring-up and the fabric self-check result/counters,
   * a host-driven loopback through the AXI data-mover (TXDATA/RXDATA),
   * the same status mirrored on the EIO probe inputs.
@@ -51,6 +52,7 @@ ERRCOUNT    = 0x2C
 PKTCOUNT    = 0x30
 ERRINJ      = 0x34
 TIMECODE    = 0x38
+SPW_VERSION = 0x3C
 
 TC_VALID    = 1 << 31     # TIMECODE read: a time-code was received
 BEAT_TLAST  = 1 << 8
@@ -62,6 +64,7 @@ ST_SELFTEST_BUSY = 1 << 1
 ST_SELFTEST_DONE = 1 << 2
 ST_SELFTEST_PASS = 1 << 3
 ST_BRINGUP_DONE  = 1 << 6
+ST_AXIL_ERR      = 1 << 7  # sticky: a core AXI-Lite transfer got an error response
 
 # spw link-error bits within STATUS[11:8]
 ERR_DISC, ERR_PAR, ERR_ESC, ERR_CRED = 1 << 8, 1 << 9, 1 << 10, 1 << 11
@@ -75,6 +78,8 @@ CTRL_SELFTEST_LOOP = 1 << 3
 
 EXPECT_EXAMPLE_ID = 0x5350574C  # "SPWL"
 EXPECT_SPW_COREID = 0x53505752  # "SPWR"
+EXPECT_SPW_VERSION = 0x00010001  # 1.0.1: [31:16] major, [15:8] minor, [7:0] patch
+EXPECT_EXAMPLE_VER = 0x000101    # EXAMPLE_VER[31:8]; [7:0] is the HDL fingerprint
 SELFTEST_LEN = 16
 SELFTEST_PKTS = 4
 
@@ -90,6 +95,13 @@ def expect(cond, msg):
     if not cond:
         raise CheckError(msg)
     print(f"  ok: {msg}")
+
+
+def expect_bus_clean(axi):
+    """The engine saw only OKAY responses from the SpaceWire core."""
+    st = axi.axi_read(STATUS)
+    expect(not st & ST_AXIL_ERR,
+           f"no AXI-Lite error response from the SpaceWire core (STATUS={st:#010x})")
 
 
 def poll(fn, mask, tries=2000, delay=0.002):
@@ -149,7 +161,7 @@ def run(args) -> int:
     ver = axi.axi_read(EXAMPLE_VER)
     hdl = {ord("V"): "Verilog", ord("H"): "VHDL"}.get(ver & 0xFF, "unknown")
     print(f"  example version: {ver:#010x}  (live build = {hdl})")
-    expect((ver >> 8) == 0x000100 and (ver & 0xFF) in (ord("V"), ord("H")),
+    expect((ver >> 8) == EXPECT_EXAMPLE_VER and (ver & 0xFF) in (ord("V"), ord("H")),
            f"EXAMPLE_VER carries a valid HDL fingerprint ({hdl})")
 
     # --- out-of-range decode must not alias the register map ---
@@ -159,10 +171,15 @@ def run(args) -> int:
     axi.axi_write(SCRATCH, 0xCAFEF00D)
     expect(axi.axi_read(SCRATCH) == 0xCAFEF00D, "SCRATCH read-back")
 
-    # --- bring-up + CORE_ID over AXI-Lite ---
+    # --- bring-up + CORE_ID and VERSION over AXI-Lite ---
     poll(lambda: axi.axi_read(STATUS), ST_BRINGUP_DONE)
     expect(axi.axi_read(SPW_COREID) == EXPECT_SPW_COREID,
            "SpaceWire CORE_ID 'SPWR' read back over AXI-Lite")
+    spw_ver = axi.axi_read(SPW_VERSION)
+    print(f"  SpaceWire core version: {spw_ver:#010x} = {spw_ver >> 16}."
+          f"{(spw_ver >> 8) & 0xFF}.{spw_ver & 0xFF}")
+    expect(spw_ver == EXPECT_SPW_VERSION,
+           f"SpaceWire VERSION {EXPECT_SPW_VERSION:#010x} read back over AXI-Lite")
     poll(lambda: axi.axi_read(STATUS), ST_LINK_RUNNING)
     expect(True, "SpaceWire link running (loopback)")
 
@@ -198,6 +215,8 @@ def run(args) -> int:
     rx_data = [g & 0xFF for g in got[:-1]]
     expect(rx_data == payload, f"data-mover loopback payload {rx_data} == {payload}")
     expect((got[-1] & (1 << 8)) and not (got[-1] & (1 << 9)), "data-mover EOP terminal beat")
+    # before the EIO step: on the USB-Blaster it replaces the JTAG transport
+    expect_bus_clean(axi)
 
     # --- EIO status mirror (Arty: USER1 manager slot 2; DE25: vJTAG instance 3) ---
     try:
@@ -271,6 +290,7 @@ def run_stress(args) -> int:
           f"TX={tx:,} RX={rx:,} chars, ERRCOUNT={err}")
     expect(err == 0, "0 PRBS/framing errors over the whole soak")
     expect(pkts > 0 and rx > 0, "traffic actually flowed")
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - PRBS back-to-back stress verified over fcapz/JTAG")
     return 0
 
@@ -331,6 +351,7 @@ def run_inject(args) -> int:
     expect(True, "link recovered and sticky errors cleared after corruption")
 
     axi.axi_write(CTRL, 0x0)
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - transmit-side error injection + recovery verified")
     return 0
 
@@ -361,6 +382,7 @@ def run_timecode(args) -> int:
               f"time={val & 0x3F})")
         expect((val & 0xFF) == tc, f"time-code {tc:#04x} round-tripped")
 
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - SpaceWire TimeCode loopback verified")
     return 0
 
@@ -404,6 +426,7 @@ def run_eep(args) -> int:
     expect((got[-1] & BEAT_TUSER) == 0, "EOP terminator has tuser=0")
 
     axi.axi_write(CTRL, CTRL_SELFTEST_EN)
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - EEP/EOP round-trip verified (tuser distinguishes them)")
     return 0
 
@@ -451,6 +474,7 @@ def run_loadfault(args) -> int:
     expect(eb == ea, "no new errors after recovery (self-check realigned)")
 
     axi.axi_write(CTRL, 0x0)
+    expect_bus_clean(axi)
     print("\nRESULT: PASS - fault-under-load detection + clean recovery verified")
     return 0
 
