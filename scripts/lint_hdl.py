@@ -31,6 +31,8 @@ VERILOG_SOURCES = [
     "bench/verilog/spwlink_tb_all.v",
     "bench/verilog/streamtest_tb.v",
     "bench/verilog/streamtest_trace_tb.v",
+    "bench/verilog/spwstream_credit_rules_tb.v",
+    "bench/verilog/spw_axi_top_credit_init_tb.v",
     "rtl/verilog/syncdff.v",
     "rtl/verilog/spwram.v",
     "rtl/verilog/spwlink.v",
@@ -150,6 +152,19 @@ VHDL_GROUPS = [
             "rtl/vhdl/streamtest.vhd",
             "bench/vhdl/streamtest_tb.vhd",
             "bench/vhdl/streamtest_trace_tb.vhd",
+        ],
+    ),
+    (
+        "VHDL credit-rule benches",
+        VHDL_COMMON
+        + [
+            "rtl/vhdl/spwstream.vhd",
+            "rtl/vhdl/spw_axis_tx.vhd",
+            "rtl/vhdl/spw_axis_rx.vhd",
+            "rtl/vhdl/spw_axi_lite_regs.vhd",
+            "rtl/vhdl/spw_axi_top.vhd",
+            "bench/vhdl/spwstream_credit_rules_tb.vhd",
+            "bench/vhdl/spw_axi_top_credit_init_tb.vhd",
         ],
     ),
     (

@@ -204,6 +204,19 @@ Run the same pinned suite locally after installing the regression dependencies:
     git -C build/talha_spw_verification checkout --detach eb00dd6ff0b5e63603640f1a4374e383599c082a
     python -m tests.cocotb.run_talha_verification build/talha_spw_verification
 
+### ECSS credit-rule benches
+
+Two exchange-level credit rules of ECSS-E-ST-50-12C are also checked by plain HDL benches, in both languages, without cocotb. They are adapted from the reproduction testbenches that Mohamed Ghonim (Portland State University) shared in [issue #7](https://github.com/lcapossio/spacewire_reloaded/issues/7). The original stimulus and timing are kept, and every reported outcome is now a pass/fail check. All runs use the generic front ends, one 20 MHz clock and a far end at 10 Mbit/s.
+
+- **No credit error during initialization** (12C 8.9.5a, 8.9.2.4a): `spwstream_credit_rules_tb` with `SCEN` 0 and `spw_axi_top_credit_init_tb`. With the link not started, one data character arrives in ErrorWait. `errcred` must stay low; through the AXI wrapper, `ERROR` must stay 0 and `irq` low. The N-Char must also restart initialization: with link start requested 2 us later, the link must reach Started one ErrorReset plus one ErrorWait after the N-Char (19.0 us on `spwstream` in both HDLs; 19.075 us through AXI, where `STATUS` is polled). This shows that the far end's character was received. The Verilog benches also count the decoded N-Char directly.
+- **Excess FCT** (12C 8.3i, 8.3j): `spwstream_credit_rules_tb` with `SCEN` 1 (seven FCTs, one byte sent, then an eighth FCT at credit 55) and `SCEN` 2 (the eighth FCT at exactly 56). The link must reach Run without error, raise `errcred` on the eighth FCT and leave Run. The Verilog bench reads the transmit credit and requires it to be 55 or 56 before and when `errcred` rises, and never above 56. In VHDL the credit is a private record field, so the simulation assertion in `spwlink.vhd` checks that the excess FCT leaves it unchanged.
+
+Each check was confirmed to fail when the matching half of the credit fix is reverted in either HDL.
+
+    python scripts/run_credit_rule_benches.py            # both HDLs; --verilog or --vhdl for one
+
+The runner needs Icarus Verilog and GHDL on `PATH` and writes its work files under `build/credit_rules/`. The Verilog and VHDL CI workflows run it.
+
 ### Coverage
 
 Functional coverage is measured explicitly: `axi_top_external_line_functional_coverage` drives one comprehensive scenario and records a cover-point set — link bring-up reaching `started`/`connecting`/`running`, recovery after an error, all four link errors (`errdisc`/`errpar`/`erresc`/`errcred`), received data character, EOP, EEP, and TimeCode — then prints a coverage report (`covered 12/12 cover-points`) and fails if any point is missed, in both Verilog and VHDL. This is cover-point (functional) coverage, which the Icarus/GHDL flow supports.
@@ -311,3 +324,4 @@ These are hierarchical Yosys primitive-cell counts after `proc`, `memory`, and `
 - **License:** LGPL-2.1-or-later for the entire core, AXI interfaces included. Full text in [LGPL-2.1.txt](LGPL-2.1.txt); every source file carries an `SPDX-License-Identifier: LGPL-2.1-or-later` tag.
 - **Author:** Leonardo Capossio - [bard0 design](https://www.bard0.com) - hello@bard0.com
 - **Based on:** SpaceWire Light by Joris van Rantwijk (2009-2013), preserved as [README.spacewire_light.md](README.spacewire_light.md).
+- **Credit-rule benches:** adapted from reproduction testbenches by Mohamed Ghonim (Portland State University), shared in [issue #7](https://github.com/lcapossio/spacewire_reloaded/issues/7).
