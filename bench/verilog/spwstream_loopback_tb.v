@@ -324,7 +324,7 @@ module spwstream_loopback_tb;
         wait (generic_done && fast_done);
         if (generic_failed || fast_failed) begin
             $display("FAIL: spwstream loopback test");
-            $finish;
+            $fatal;
         end
         $display("PASS: spwstream loopback test");
         $finish;

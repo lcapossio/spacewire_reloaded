@@ -45,7 +45,7 @@ module spwlink_tb_all;
         wait (&done);
         if (|failed) begin
             $display("FAIL: spwlink_tb_all");
-            $finish;
+            $fatal;
         end
         $display("PASS: spwlink_tb_all");
         $finish;
@@ -54,7 +54,7 @@ module spwlink_tb_all;
     initial begin
         #50000000;
         $display("FAIL: spwlink_tb_all timeout");
-        $finish;
+        $fatal;
     end
 
 endmodule

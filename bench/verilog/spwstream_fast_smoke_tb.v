@@ -185,7 +185,7 @@ module spwstream_fast_smoke_tb;
             end
             if (timeout == 0) begin
                 $display("ERROR: link did not enter Run state");
-                $finish;
+                $fatal;
             end
         end
     endtask
@@ -217,12 +217,12 @@ module spwstream_fast_smoke_tb;
             end
             if (timeout == 0) begin
                 $display("ERROR: timed out waiting for RX character");
-                $finish;
+                $fatal;
             end
             if (b_rxflag !== flag || b_rxdata !== data) begin
                 $display("ERROR: expected flag=%b data=%02x, got flag=%b data=%02x",
                          flag, data, b_rxflag, b_rxdata);
-                $finish;
+                $fatal;
             end
             b_rxread <= 1'b1;
             @(posedge clk);
@@ -254,7 +254,7 @@ module spwstream_fast_smoke_tb;
         if (a_errdisc || a_errpar || a_erresc || a_errcred ||
             b_errdisc || b_errpar || b_erresc || b_errcred) begin
             $display("ERROR: unexpected link error");
-            $finish;
+            $fatal;
         end
 
         $display("PASS: spwstream fast smoke test");
