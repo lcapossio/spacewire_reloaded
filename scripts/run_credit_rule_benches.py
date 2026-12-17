@@ -95,14 +95,19 @@ def build_step(args: list[str], cwd: Path) -> None:
         raise SystemExit(f"ERROR: build step failed ({result.returncode})")
 
 
-def sim_step(label: str, args: list[str], cwd: Path) -> bool:
-    """Run one simulation and judge it by exit code and PASS/FAIL lines."""
+def sim_step(label: str, args: list[str], cwd: Path, expect: str) -> bool:
+    """Run one simulation and judge it by exit code and PASS/FAIL lines.
+
+    The PASS line must also contain ``expect`` (e.g. "SCEN 1"), so a run in
+    which a parameter or generic override was ignored cannot pass as another
+    scenario.
+    """
     result = subprocess.run(args, cwd=cwd, text=True, capture_output=True)
     output = result.stdout + result.stderr
     lines = output.splitlines()
     passed = (
         result.returncode == 0
-        and any("PASS:" in line for line in lines)
+        and any("PASS:" in line and expect in line for line in lines)
         and not any("FAIL:" in line for line in lines)
     )
     print(f"{'PASS' if passed else 'FAIL'}  {label}")
@@ -128,7 +133,8 @@ def run_verilog() -> list[bool]:
              str(ROOT / "bench/verilog/spwstream_credit_rules_tb.v"), *paths(VERILOG_CORE)],
             work,
         )
-        results.append(sim_step(f"Verilog spwstream SCEN {scen}: {title}", ["vvp", "-n", str(vvp)], work))
+        results.append(sim_step(f"Verilog spwstream SCEN {scen}: {title}", ["vvp", "-n", str(vvp)], work,
+                                f"credit rules SCEN {scen}:"))
     vvp = work / "spw_axi_top_credit_init.vvp"
     build_step(
         ["iverilog", "-g2001", "-Wall", "-s", "spw_axi_top_credit_init_tb", "-o", str(vvp),
@@ -137,7 +143,7 @@ def run_verilog() -> list[bool]:
         work,
     )
     results.append(sim_step("Verilog spw_axi_top: credit error during initialization",
-                            ["vvp", "-n", str(vvp)], work))
+                            ["vvp", "-n", str(vvp)], work, "spw_axi_top credit init:"))
     return results
 
 
@@ -159,12 +165,14 @@ def run_vhdl() -> list[bool]:
             ["ghdl", "-r", *opts, "spwstream_credit_rules_tb", f"-gSCEN={scen}",
              "--assert-level=error", "--ieee-asserts=disable"],
             work,
+            f"credit rules SCEN {scen}:",
         ))
     results.append(sim_step(
         "VHDL spw_axi_top: credit error during initialization",
         ["ghdl", "-r", *opts, "spw_axi_top_credit_init_tb",
          "--assert-level=error", "--ieee-asserts=disable"],
         work,
+        "spw_axi_top credit init:",
     ))
     return results
 

@@ -18,7 +18,9 @@
 --   - the N-Char restarts link initialization: with CONTROL.linkstart written
 --     2 us later, STATUS shows Started or Connecting one ErrorReset plus one
 --     ErrorWait after the N-Char, not at the end of the original ErrorWait
---     (which also shows that the N-Char was received).
+--     (which also shows that the N-Char was received). The bench uses no
+--     VHDL-2008 external names to probe the receiver: GHDL 4.1 (Ubuntu 24.04,
+--     the CI simulator) elaborates them, then the run aborts with no output.
 --
 -- Reports "PASS: ..." at the end; any failed check is a severity failure.
 --

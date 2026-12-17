@@ -30,6 +30,9 @@
 -- The transmit credit is a private field of spwlink's state record, which a
 -- bench cannot name. The simulation assertion in spwlink.vhd ("Excess FCT
 -- changed the transmit credit") checks it; run with --assert-level=error.
+-- The bench uses no VHDL-2008 external names to probe the receiver either:
+-- GHDL 4.1 (Ubuntu 24.04, the CI simulator) elaborates them, then the run
+-- aborts with no output.
 --
 -- Reports "PASS: ..." at the end; any failed check is a severity failure.
 --
