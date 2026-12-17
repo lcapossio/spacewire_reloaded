@@ -1,14 +1,14 @@
 /*
- * SPDX-License-Identifier: LGPL-2.1-or-later
- * Copyright (C) 2026 Leonardo Capossio - bard0 design
- * Author: Leonardo Capossio - bard0 design - hello@bard0.com
+ * Original author: Mohamed Ghonim (Portland State University), 2026,
+ * shared in GitHub issue #7 as a reproduction testbench.
+ * Licence: the original author's terms, "use and adapt them freely"
+ * (issue #7), not the core's LGPL-2.1-or-later.
+ * Adapted by: Leonardo Capossio - bard0 design - hello@bard0.com, 2026
  *
  * Self-checking bench: no credit error is reported through the Verilog
  * spw_axi_top while the link initializes (ECSS-E-ST-50-12C 8.9.5a).
  *
- * Adapted from the reproduction testbench that Mohamed Ghonim (Portland State
- * University) shared in GitHub issue #7 for use and adaptation. Their
- * stimulus is kept; the log messages became pass/fail checks.
+ * The original stimulus is kept; the log messages became pass/fail checks.
  *
  * After reset CONTROL is 0, so the link cycles through ErrorReset, ErrorWait
  * and Ready without starting. The host enables the sticky-error interrupt

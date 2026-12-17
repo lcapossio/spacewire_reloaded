@@ -1,13 +1,14 @@
 /*
- * SPDX-License-Identifier: LGPL-2.1-or-later
- * Copyright (C) 2026 Leonardo Capossio - bard0 design
- * Author: Leonardo Capossio - bard0 design - hello@bard0.com
+ * Original author: Mohamed Ghonim (Portland State University), 2026,
+ * shared in GitHub issue #7 as reproduction testbenches.
+ * Licence: the original author's terms, "use and adapt them freely"
+ * (issue #7), not the core's LGPL-2.1-or-later.
+ * Adapted by: Leonardo Capossio - bard0 design - hello@bard0.com, 2026
  *
  * Self-checking ECSS-E-ST-50-12C credit-rule bench for the Verilog spwstream.
  *
- * Adapted from the reproduction testbenches that Mohamed Ghonim (Portland
- * State University) shared in GitHub issue #7 for use and adaptation. Their
- * stimulus and timing are kept; the log messages became pass/fail checks.
+ * The original stimulus and timing are kept; the log messages became
+ * pass/fail checks.
  *
  * Configuration: spwstream with the generic front ends, one 20 MHz clock for
  * clk, rxclk and txclk, txdivcnt 1, autostart and linkdis low, the default

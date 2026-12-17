@@ -321,7 +321,7 @@ These are hierarchical Yosys primitive-cell counts after `proc`, `memory`, and `
 
 ## License and Credits
 
-- **License:** LGPL-2.1-or-later for the entire core, AXI interfaces included. Full text in [LGPL-2.1.txt](LGPL-2.1.txt); every source file carries an `SPDX-License-Identifier: LGPL-2.1-or-later` tag.
+- **License:** LGPL-2.1-or-later for the entire core, AXI interfaces included. Full text in [LGPL-2.1.txt](LGPL-2.1.txt); every source file carries an `SPDX-License-Identifier: LGPL-2.1-or-later` tag, except the four credit-rule benches (`bench/*/spwstream_credit_rules_tb.*`, `bench/*/spw_axi_top_credit_init_tb.*`), which keep their original author's terms ("use and adapt them freely", [issue #7](https://github.com/lcapossio/spacewire_reloaded/issues/7)).
 - **Author:** Leonardo Capossio - [bard0 design](https://www.bard0.com) - hello@bard0.com
 - **Based on:** SpaceWire Light by Joris van Rantwijk (2009-2013), preserved as [README.spacewire_light.md](README.spacewire_light.md).
 - **Credit-rule benches:** adapted from reproduction testbenches by Mohamed Ghonim (Portland State University), shared in [issue #7](https://github.com/lcapossio/spacewire_reloaded/issues/7).
