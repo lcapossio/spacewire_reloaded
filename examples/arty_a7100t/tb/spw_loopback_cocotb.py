@@ -192,7 +192,7 @@ async def test_loopback_selftest(dut):
     await poll_until(dut, STATUS, ST_BRINGUP_DONE)
     assert await axi_read(dut, SPW_COREID) == 0x53505752, "spw CORE_ID readback wrong"
     spw_ver = await axi_read(dut, SPW_VERSION)
-    assert spw_ver == 0x00010001, f"spw VERSION readback wrong {spw_ver:#010x}"
+    assert spw_ver == 0x00010002, f"spw VERSION readback wrong {spw_ver:#010x}"
 
     # Link establishes in loopback, then the fabric self-check runs.
     await poll_until(dut, STATUS, ST_LINK_RUNNING)

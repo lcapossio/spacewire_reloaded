@@ -44,9 +44,14 @@ VERILOG_SOURCES = [
 ]
 
 
-def run(cmd: list[str]) -> str:
+# GHDL writes its library, and with the gcc or LLVM backend object files and
+# the elaborated executable, into the working directory: keep them in build/.
+GHDL_DIR = ROOT / "build" / "parity_traces"
+
+
+def run(cmd: list[str], cwd: Path = ROOT) -> str:
     print("+ " + " ".join(cmd), flush=True)
-    return subprocess.check_output(cmd, cwd=ROOT, text=True, stderr=subprocess.STDOUT)
+    return subprocess.check_output(cmd, cwd=cwd, text=True, stderr=subprocess.STDOUT)
 
 
 def traces(output: str) -> list[str]:
@@ -63,13 +68,12 @@ def run_verilog() -> list[str]:
 
 
 def run_vhdl() -> list[str]:
-    run(["ghdl", "--clean"])
-    run(["ghdl", "-a", "--std=08", "-fsynopsys", *VHDL_SOURCES])
-    run(["ghdl", "-e", "--std=08", "-fsynopsys", "streamtest_trace_tb"])
-    try:
-        return traces(run(["ghdl", "-r", "--std=08", "-fsynopsys", "streamtest_trace_tb", "--assert-level=error"]))
-    finally:
-        (ROOT / "work-obj08.cf").unlink(missing_ok=True)
+    GHDL_DIR.mkdir(parents=True, exist_ok=True)
+    run(["ghdl", "--clean"], GHDL_DIR)
+    run(["ghdl", "-a", "--std=08", "-fsynopsys", *(str(ROOT / src) for src in VHDL_SOURCES)], GHDL_DIR)
+    run(["ghdl", "-e", "--std=08", "-fsynopsys", "streamtest_trace_tb"], GHDL_DIR)
+    return traces(run(["ghdl", "-r", "--std=08", "-fsynopsys", "streamtest_trace_tb",
+                       "--assert-level=error"], GHDL_DIR))
 
 
 def main() -> int:

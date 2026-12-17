@@ -66,9 +66,9 @@ SIGNALS = {
 }
 
 
-def run(cmd: list[str]) -> str:
+def run(cmd: list[str], cwd: Path = ROOT) -> str:
     print("+ " + " ".join(cmd), flush=True)
-    return subprocess.check_output(cmd, cwd=ROOT, text=True, stderr=subprocess.STDOUT)
+    return subprocess.check_output(cmd, cwd=cwd, text=True, stderr=subprocess.STDOUT)
 
 
 def build_waveforms(tmpdir: Path) -> tuple[Path, Path]:
@@ -79,9 +79,11 @@ def build_waveforms(tmpdir: Path) -> tuple[Path, Path]:
     run(["iverilog", "-g2001", "-o", str(verilog_vvp), *VERILOG_SOURCES])
     run(["vvp", str(verilog_vvp), f"+WAVE={verilog_vcd}"])
 
-    run(["ghdl", "--clean"])
-    run(["ghdl", "-a", "--std=08", "-fsynopsys", *VHDL_SOURCES])
-    run(["ghdl", "-e", "--std=08", "-fsynopsys", "streamtest_trace_tb"])
+    # GHDL writes its library, and with the gcc or LLVM backend object files
+    # and the elaborated executable, into its working directory: run it in
+    # the temporary directory so nothing lands in the repository root.
+    run(["ghdl", "-a", "--std=08", "-fsynopsys", *(str(ROOT / src) for src in VHDL_SOURCES)], tmpdir)
+    run(["ghdl", "-e", "--std=08", "-fsynopsys", "streamtest_trace_tb"], tmpdir)
     run([
         "ghdl",
         "-r",
@@ -90,8 +92,7 @@ def build_waveforms(tmpdir: Path) -> tuple[Path, Path]:
         "streamtest_trace_tb",
         "--assert-level=error",
         f"--vcd={vhdl_vcd}",
-    ])
-    (ROOT / "work-obj08.cf").unlink(missing_ok=True)
+    ], tmpdir)
     return vhdl_vcd, verilog_vcd
 
 
@@ -254,7 +255,7 @@ def compare(vhdl_vcd: Path, verilog_vcd: Path) -> int:
 
 
 def main() -> int:
-    tmpdir = Path(".wavecmp_tmp")
+    tmpdir = ROOT / ".wavecmp_tmp"
     shutil.rmtree(tmpdir, ignore_errors=True)
     tmpdir.mkdir(exist_ok=True)
     try:

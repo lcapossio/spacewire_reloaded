@@ -899,8 +899,8 @@ def nchar_frame(payload, terminator=0x00):
 async def soft_loopback(dut, gate):
     """Mirror the core's transmitted D/S back onto its own receive inputs, so the
     core talks to itself. While gate['on'] is False the receive line freezes,
-    which the core sees as a disconnect (unlike linkdis, this leaves txdiscard
-    armed). Used to drop the link mid-packet and then restore it."""
+    which the core sees as a disconnect. Used to drop the link mid-packet and
+    then restore it."""
     dut.spw_di_ext.value = int(dut.spw_do.value)
     dut.spw_si_ext.value = int(dut.spw_so.value)
     while True:
@@ -908,6 +908,60 @@ async def soft_loopback(dut, gate):
         if gate["on"]:
             dut.spw_di_ext.value = int(dut.spw_do.value)
             dut.spw_si_ext.value = int(dut.spw_so.value)
+
+
+async def soft_loopback_link_up(dut):
+    """Start the clocks, reset the core, mirror its line onto itself, bring
+    the link up and check one packet round-trips. Returns the AXI-Lite master,
+    the AXI-Stream source and sink, and the loopback gate."""
+    cocotb.start_soon(run_clock(dut.clk, env_float("SPW_SYS_CLOCK_FREQ", 20.0e6)))
+    cocotb.start_soon(run_clock(dut.rxclk, env_float("SPW_RX_CLOCK_FREQ", 20.0e6)))
+    cocotb.start_soon(run_clock(dut.txclk, env_float("SPW_TX_CLOCK_FREQ", 20.0e6)))
+    initialize_inputs(dut)
+    await reset_dut(dut)
+
+    axil = AxiLiteMaster(AxiLiteBus.from_prefix(dut, "s_axi"), dut.clk, dut.rst)
+    source = AxiStreamSource(AxiStreamBus.from_prefix(dut, "s_axis"), dut.clk, dut.rst)
+    sink = AxiStreamSink(AxiStreamBus.from_prefix(dut, "m_axis"), dut.clk, dut.rst)
+
+    gate = {"on": True}
+    cocotb.start_soon(soft_loopback(dut, gate))
+
+    await axil.write_dword(REG_TXDIVCNT, env_int("SPW_TX_CLOCK_DIV", 1) & 0xFF)
+    await axil.write_dword(REG_CONTROL, 0x00000006)  # autostart|linkstart
+    await wait_running(axil, dut.clk)
+
+    source.send_nowait(nchar_frame([0x10, 0x11, 0x12]))
+    frame = await with_timeout(sink.recv(), 500, "us")
+    assert bytes(frame.tdata) == bytes([0x10, 0x11, 0x12, 0x00])
+    return axil, source, sink, gate
+
+
+def watch_m_axis(dut):
+    """Record every m_axis beat (tdata, tlast, tuser) from now on."""
+    beats = []
+
+    async def watch():
+        while True:
+            await RisingEdge(dut.clk)
+            if int(dut.m_axis_tvalid.value) and int(dut.m_axis_tready.value):
+                beats.append((int(dut.m_axis_tdata.value), int(dut.m_axis_tlast.value),
+                              int(dut.m_axis_tuser.value) & 1))
+
+    cocotb.start_soon(watch())
+    return beats
+
+
+async def expect_only_packet(beats, payload):
+    """After a settling time, m_axis must have delivered exactly payload and a
+    clean EOP since the watch began: no stale tail before it, nothing after."""
+    await Timer(200, unit="us")
+    data = bytes(d for d, _, _ in beats)
+    assert data == bytes([*payload, 0x00]), (
+        f"stale TX tail sent after relink: {len(beats)} beats, starting {data[:16].hex()}"
+    )
+    assert [last for _, last, _ in beats] == [0] * len(payload) + [1]
+    assert beats[-1][2] == 0, "packet must end in a clean EOP"
 
 
 @cocotb.test()
@@ -922,33 +976,7 @@ async def axi_top_external_line_tx_discards_tail_after_link_loss(dut):
     the link can be broken mid-packet and restored, then observed on m_axis. If
     txdiscard did not work, the stale tail of packet A would reappear as a frame
     ahead of packet B."""
-    sys_freq = env_float("SPW_SYS_CLOCK_FREQ", 20.0e6)
-    rx_freq = env_float("SPW_RX_CLOCK_FREQ", 20.0e6)
-    tx_freq = env_float("SPW_TX_CLOCK_FREQ", 20.0e6)
-    tx_div = env_int("SPW_TX_CLOCK_DIV", 1)
-
-    cocotb.start_soon(run_clock(dut.clk, sys_freq))
-    cocotb.start_soon(run_clock(dut.rxclk, rx_freq))
-    cocotb.start_soon(run_clock(dut.txclk, tx_freq))
-    initialize_inputs(dut)
-    await reset_dut(dut)
-
-    axil = AxiLiteMaster(AxiLiteBus.from_prefix(dut, "s_axi"), dut.clk, dut.rst)
-    source = AxiStreamSource(AxiStreamBus.from_prefix(dut, "s_axis"), dut.clk, dut.rst)
-    sink = AxiStreamSink(AxiStreamBus.from_prefix(dut, "m_axis"), dut.clk, dut.rst)
-
-    gate = {"on": True}
-    cocotb.start_soon(soft_loopback(dut, gate))
-
-    # Bring up the software-looped link.
-    await axil.write_dword(REG_TXDIVCNT, tx_div & 0xFF)
-    await axil.write_dword(REG_CONTROL, 0x00000006)  # autostart|linkstart
-    await wait_running(axil, dut.clk)
-
-    # Sanity: a normal packet round-trips through the software loopback.
-    source.send_nowait(nchar_frame([0x10, 0x11, 0x12]))
-    frame = await with_timeout(sink.recv(), 500, "us")
-    assert bytes(frame.tdata) == bytes([0x10, 0x11, 0x12, 0x00])
+    axil, source, sink, gate = await soft_loopback_link_up(dut)
 
     # Queue a long packet A, then break the link while it is still transmitting
     # (only a fraction of 64 bytes leaves at 10 Mbit/s in ~8 us -> txpacket set,
@@ -975,6 +1003,61 @@ async def axi_top_external_line_tx_discards_tail_after_link_loss(dut):
         f"next packet corrupted by stale TX tail: got {bytes(frame.tdata).hex()}"
     )
     assert last_user_bit(frame) == 0, "next packet must end in a clean EOP"
+
+
+@cocotb.test()
+async def axi_top_external_line_tx_discard_survives_linkdis_pulse(dut):
+    """Bug 72 (Talha Demir's finding F2): a link-disable pulse after a link
+    loss must not cancel the discard of the aborted packet. SpaceWire Light
+    cleared the discard on linkdis, so the rest of the packet went out as a
+    packet of its own after relink.
+
+    Packet A is longer than the TX FIFO, so the discard is still draining it
+    from s_axis when the CONTROL[3] pulse lands. Packet B, queued behind A,
+    must survive: the discard stops at A's EOP."""
+    axil, source, sink, gate = await soft_loopback_link_up(dut)
+
+    source.send_nowait(nchar_frame([i & 0xFF for i in range(1000)]))
+    b = [0x80 + i for i in range(8)]
+    source.send_nowait(nchar_frame(b))
+    await Timer(8, unit="us")
+    gate["on"] = False
+    await wait_not_running(axil, dut.clk)
+    await axil.write_dword(REG_CONTROL, 0x0000000E)  # linkdis|autostart|linkstart
+    await axil.write_dword(REG_CONTROL, 0x00000006)
+
+    # Let the discard drain the rest of A and drop the truncated A on RX.
+    await Timer(200, unit="us")
+    sink.clear()
+    beats = watch_m_axis(dut)
+
+    gate["on"] = True
+    dut.spw_di_ext.value = int(dut.spw_do.value)
+    dut.spw_si_ext.value = int(dut.spw_so.value)
+    await wait_running(axil, dut.clk)
+    await expect_only_packet(beats, b)
+
+
+@cocotb.test()
+async def axi_top_external_line_tx_discards_tail_after_linkdis_disconnect(dut):
+    """Bug 72: a link shut down through CONTROL[3] in the middle of a packet
+    must discard the rest of that packet too. SpaceWire Light skipped the
+    discard for an explicit shutdown, so the tail went out after relink."""
+    axil, source, sink, gate = await soft_loopback_link_up(dut)
+
+    source.send_nowait(nchar_frame([i & 0xFF for i in range(64)]))
+    await Timer(8, unit="us")
+    await axil.write_dword(REG_CONTROL, 0x0000000E)  # linkdis while running
+    await wait_not_running(axil, dut.clk)
+    await Timer(40, unit="us")
+    sink.clear()
+    beats = watch_m_axis(dut)
+
+    await axil.write_dword(REG_CONTROL, 0x00000006)
+    await wait_running(axil, dut.clk)
+    b = [0x90 + i for i in range(8)]
+    source.send_nowait(nchar_frame(b))
+    await expect_only_packet(beats, b)
 
 
 async def begin_external_bringup(dut):
