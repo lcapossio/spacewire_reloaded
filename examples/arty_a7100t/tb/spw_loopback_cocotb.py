@@ -6,7 +6,9 @@
 Drives the engine's AXI4 slave with single-beat transactions, exactly as the
 fpgacapZero EJTAG-AXI bridge does on hardware, and checks: example ID, the
 SpaceWire CORE_ID read back over AXI-Lite, automatic link bring-up, the fabric
-self-check result/counters, and a host-driven data-mover loopback.
+self-check result/counters, and a host-driven data-mover loopback, through
+the TXDATA/RXDATA registers or, in the DMA build (EXAMPLE_CAPS[0], top
+parameter HOST_DMA = 1), through the axidmaZero DMA (spw_dma_host.py).
 """
 
 import cocotb
@@ -30,6 +32,7 @@ PKTCOUNT    = 0x30
 ERRINJ      = 0x34
 TIMECODE    = 0x38
 SPW_VERSION = 0x3C
+EXAMPLE_CAPS = 0x40     # [0]: host data path is the axidmaZero DMA
 
 TC_VALID    = 1 << 31   # TIMECODE read: a time-code was received
 # RXDATA / TXDATA beat fields
@@ -172,6 +175,40 @@ async def reset(dut):
         await RisingEdge(dut.clk)
 
 
+async def host_roundtrip(dut, payload, eep=False):
+    """Send one packet through the host data path and receive it.
+
+    Returns the received beats as {tuser, tlast, data} (RXDATA layout): the
+    payload bytes, then the end marker with BEAT_TLAST, and BEAT_TUSER for
+    an EEP. The DMA build's marker byte (0x00 EOP / 0x01 EEP) and STATUS.BAD
+    are mapped onto the same layout.
+    """
+    # spw_dma_host imports this module, so import it here, not at the top
+    from spw_dma_host import CH_RESULT, DMA_TX, ST_BAD, dma_roundtrip, has_dma
+    if await has_dma(dut):
+        data, rx_st, _ = await dma_roundtrip(dut, payload, eep)
+        res = await axi_read(dut, DMA_TX + CH_RESULT)
+        assert res & 0xFFFF == len(payload) + 1, f"TX RESULT_BYTES {res:#x}"
+        bad = bool(rx_st & ST_BAD)
+        assert len(data) == len(payload) + 1, f"RX length {len(data)} for {len(payload)} bytes"
+        assert data[-1] == int(bad), f"marker byte {data[-1]:#04x} with BAD={bad}"
+        return list(data[:-1]) + [data[-1] | BEAT_TLAST | (BEAT_TUSER if bad else 0)]
+
+    for b in payload:
+        await axi_write(dut, TXDATA, b)                                 # data char
+    await axi_write(dut, TXDATA, BEAT_TLAST | (BEAT_TUSER if eep else 0))  # EOP/EEP
+    got = []
+    for _ in range(20000):
+        val = await axi_read(dut, RXDATA)
+        if val & BEAT_VALID:
+            got.append(val & 0x3FF)
+            if val & BEAT_TLAST:
+                return got
+        else:
+            await RisingEdge(dut.clk)
+    raise TimeoutError("no end of packet received in data-mover loopback")
+
+
 @cocotb.test()
 async def test_loopback_selftest(dut):
     """Identity, AXI-Lite CORE_ID and VERSION readback, link bring-up, self-check."""
@@ -180,8 +217,12 @@ async def test_loopback_selftest(dut):
 
     assert await axi_read(dut, EXAMPLE_ID) == 0x5350574C, "example ID mismatch"
     ver = await axi_read(dut, EXAMPLE_VER)
-    # low byte is an ASCII HDL fingerprint ('V'=Verilog, 'H'=VHDL)
-    assert (ver >> 8) == 0x000101, f"example version mismatch {ver:#010x}"
+    caps = await axi_read(dut, EXAMPLE_CAPS)
+    # low byte is an ASCII HDL fingerprint ('V'=Verilog, 'H'=VHDL); 1.02 is
+    # the DMA build (EXAMPLE_CAPS[0]), 1.01 the register data-mover build
+    want = 0x000102 if caps & 1 else 0x000101
+    assert caps in (0, 1), f"EXAMPLE_CAPS {caps:#010x}"
+    assert (ver >> 8) == want, f"example version mismatch {ver:#010x} (CAPS={caps})"
     assert (ver & 0xFF) in (ord("V"), ord("H")), f"unknown HDL tag {ver:#010x}"
 
     # Scratch register R/W sanity (what a host 'probe' would do first).
@@ -192,7 +233,7 @@ async def test_loopback_selftest(dut):
     await poll_until(dut, STATUS, ST_BRINGUP_DONE)
     assert await axi_read(dut, SPW_COREID) == 0x53505752, "spw CORE_ID readback wrong"
     spw_ver = await axi_read(dut, SPW_VERSION)
-    assert spw_ver == 0x00010002, f"spw VERSION readback wrong {spw_ver:#010x}"
+    assert spw_ver == 0x00010100, f"spw VERSION readback wrong {spw_ver:#010x}"
 
     # Link establishes in loopback, then the fabric self-check runs.
     await poll_until(dut, STATUS, ST_LINK_RUNNING)
@@ -214,7 +255,7 @@ async def test_loopback_selftest(dut):
 
 @cocotb.test()
 async def test_host_data_mover(dut):
-    """Host-driven loopback through TXDATA/RXDATA after taking manual control."""
+    """Host-driven loopback (registers or DMA) after taking manual control."""
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await reset(dut)
 
@@ -225,30 +266,47 @@ async def test_host_data_mover(dut):
     for _ in range(50):
         await RisingEdge(dut.clk)
 
-    # Push a packet: data bytes then EOP (tlast=1, tuser=0).
+    # One packet: data bytes then EOP, looped back.
     payload = [0xA5, 0x5A, 0x00, 0xFF, 0x10]
-    for b in payload:
-        await axi_write(dut, TXDATA, b)            # data char
-    await axi_write(dut, TXDATA, (1 << 8))         # EOP: tlast=1, data=0
-
-    # Pop looped-back beats from RXDATA (bit31 = valid).
-    got = []
-    for _ in range(20000):
-        val = await axi_read(dut, RXDATA)
-        if val & (1 << 31):
-            got.append(val & 0x3FF)  # {tuser,tlast,data}
-            if val & (1 << 8):       # tlast -> end of packet
-                break
-        else:
-            await RisingEdge(dut.clk)
-    else:
-        raise TimeoutError("no EOP received in data-mover loopback")
+    got = await host_roundtrip(dut, payload)
 
     rx_data = [g & 0xFF for g in got[:-1]]
     assert rx_data == payload, f"data-mover loopback mismatch: {rx_data} != {payload}"
     assert got[-1] & (1 << 8), "last beat not marked tlast"
     assert (got[-1] & (1 << 9)) == 0, "EOP should have tuser=0"
     dut._log.info(f"data-mover loopback ok: {rx_data}")
+
+
+@cocotb.test()
+async def test_rx_fifo_no_overrun(dut):
+    """Bug 84: a packet longer than the 64-entry RX FIFO, not popped while it
+    arrives, is held by flow control and then read back whole (no char lost
+    as the FIFO fills). Register build; the DMA build has its own check
+    (spw_loopback_dma_cocotb.test_dma_rx_backpressure)."""
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    await reset(dut)
+    if await axi_read(dut, EXAMPLE_CAPS) & 1:
+        dut._log.info("DMA build: covered by test_dma_rx_backpressure")
+        return
+    await axi_write(dut, CTRL, 0x0)
+    await poll_until(dut, STATUS, ST_LINK_RUNNING)
+    payload = [(5 * i + 1) & 0xFF for i in range(100)]
+    for b in payload:
+        await axi_write(dut, TXDATA, b)
+    await axi_write(dut, TXDATA, BEAT_TLAST)
+    for _ in range(20000):        # ~150 char times: the FIFO fills, the rest waits
+        await RisingEdge(dut.clk)
+    got = []
+    for _ in range(2000):
+        val = await axi_read(dut, RXDATA)
+        assert val & BEAT_VALID, f"RX ran dry after {len(got)} beats"
+        got.append(val & 0x3FF)
+        if val & BEAT_TLAST:
+            break
+    rx = [g & 0xFF for g in got[:-1]]
+    assert rx == payload, (f"{len(rx)} of {len(payload)} chars; first difference at "
+                           f"{next((i for i, (x, y) in enumerate(zip(rx, payload)) if x != y), min(len(rx), len(payload)))}")
+    dut._log.info("RX FIFO full: 100-char packet held by flow control, read back whole")
 
 
 @cocotb.test()
@@ -478,31 +536,15 @@ async def test_eep_roundtrip(dut):
     for _ in range(50):
         await RisingEdge(dut.clk)
 
-    async def send_and_pop(term_beat):
-        await axi_write(dut, TXDATA, 0x42)        # one data char
-        await axi_write(dut, TXDATA, term_beat)   # terminator (EOP or EEP)
-        got = []
-        for _ in range(20000):
-            val = await axi_read(dut, RXDATA)
-            if val & BEAT_VALID:
-                got.append(val)
-                if val & BEAT_TLAST:
-                    break
-            else:
-                await RisingEdge(dut.clk)
-        else:
-            raise TimeoutError("no end-of-packet received")
-        return got
-
     # EEP: tuser=1, tlast=1
-    got = await send_and_pop(BEAT_TUSER | BEAT_TLAST)
+    got = await host_roundtrip(dut, [0x42], eep=True)
     assert (got[0] & 0xFF) == 0x42, f"data char wrong: {got[0]:#010x}"
     assert (got[0] & BEAT_TUSER) == 0, "data char should not be flagged EEP"
     assert got[-1] & BEAT_TLAST, "terminator not marked tlast"
     assert got[-1] & BEAT_TUSER, "EEP terminator should have tuser=1"
 
     # EOP: tuser=0, tlast=1 (the normal case, to show the bit distinguishes them)
-    got = await send_and_pop(BEAT_TLAST)
+    got = await host_roundtrip(dut, [0x42])
     assert got[-1] & BEAT_TLAST, "terminator not marked tlast"
     assert (got[-1] & BEAT_TUSER) == 0, "EOP terminator should have tuser=0"
     dut._log.info("EEP/EOP round-trip ok: EEP -> tuser=1, EOP -> tuser=0")

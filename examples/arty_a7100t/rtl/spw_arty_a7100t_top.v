@@ -12,10 +12,11 @@
  * Dout->Din and JA4->JA10 Sout->Sin; the Pmod is LVCMOS33, not LVDS).
  *
  * Verification is done with fpgacapZero ("fcapz") over JTAG:
- *  - EJTAG-AXI bridge (USER4) -> spw_loopback_axi engine register file. The
- *    host reads the example ID and the SpaceWire CORE_ID (proving the AXI-Lite
- *    path), drives a host loopback through TXDATA/RXDATA, and reads the fabric
- *    self-check result/counters.
+ *  - EJTAG-AXI bridge (USER4) -> spw_loopback_dma: the loopback engine's
+ *    register file, an axidmaZero Lite DMA's registers and its 8 KiB buffer
+ *    RAM. The host reads the example ID and the SpaceWire CORE_ID (proving
+ *    the AXI-Lite path), drives a host loopback through the DMA, and reads the
+ *    fabric self-check result/counters.
  *  - debug_multi (USER1): two ELAs capture the SpaceWire D/S lines and the
  *    received N-Char byte; two EIOs expose link/self-check status.
  *  - LEDs show standalone status so the board self-tests with no host attached.
@@ -160,7 +161,7 @@ module spw_arty_a7100t_top #(
         .TXFIFOSIZE_BITS(11),
         .AXI_ADDR_WIDTH(8),
         .CORE_ID(32'h53505752),  // "SPWR"
-        .VERSION(32'h00010002)
+        .VERSION(32'h00010100)
     ) u_spw (
         .clk(clk_sys), .rxclk(rxclk), .txclk(txclk), .rst(rst),
         .s_axi_awaddr(cs_awaddr), .s_axi_awvalid(cs_awvalid), .s_axi_awready(cs_awready),
@@ -180,11 +181,14 @@ module spw_arty_a7100t_top #(
     // Loopback engine (AXI4 slave to bridge, AXI-Lite master to core, AXIS
     // owner, self-check + host data-mover).
     // ====================================================================
-    spw_loopback_axi #(
+    // spw_loopback_dma: the engine with an axidmaZero Lite DMA as its host
+    // data path (Verilog builds; the VHDL top keeps the register data-mover).
+    spw_loopback_dma #(
         .EXAMPLE_ID(32'h5350574C),   // "SPWL"
-        .EXAMPLE_VER(32'h00010156),  // low byte 'V' = Verilog build fingerprint
+        .EXAMPLE_VER(32'h00010256),  // 1.02 = DMA build; low byte 'V' = Verilog
         .LINK_TXDIVCNT(LINK_TXDIVCNT[7:0]),
-        .SELFTEST_LEN(8'd16)
+        .SELFTEST_LEN(8'd16),
+        .CLK_HZ(32'd100_000_000)
     ) u_engine (
         .clk(clk), .rst(rst),
         .s_axi_awaddr(ax_awaddr), .s_axi_awlen(ax_awlen), .s_axi_awsize(ax_awsize),

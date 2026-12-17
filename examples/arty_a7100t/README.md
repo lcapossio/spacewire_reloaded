@@ -19,7 +19,11 @@ that:
   (sends `SELFTEST_PKTS` back-to-back packets, each `SELFTEST_LEN` PRBS bytes +
   EOP, with the PRBS sequence continuing across packets so any dropped or
   duplicated char is caught, and checks the looped-back stream at link rate) or a
-  host **data-mover** (push/pop N-Chars from the host). Each self-check run
+  host **data-mover**. In the Verilog builds the data-mover is an
+  [axidmaZero](https://github.com/lcapossio/axidmaZero) Lite DMA that moves
+  whole packets between the link and an 8 KiB on-chip buffer RAM (see
+  [Host DMA](#host-dma-verilog-builds)); the VHDL builds push and pop single
+  N-Chars through the `TXDATA`/`RXDATA` registers. Each self-check run
   first flushes the receive side (discarding characters until the line has been
   quiet for 16 character times), so a run restarted after stopping mid-stream
   never checks the stale tail of the previous run. A START pulse or a soft reset
@@ -72,6 +76,9 @@ All four lit = link up and loopback self-check passed. `btn[0]` resets the desig
 | --- | --- |
 | `rtl/spw_arty_a7100t_top.v` / `.vhd` | Top-level (loopback, fcapz cores, LEDs) |
 | `rtl/spw_loopback_axi.v` / `.vhd` | Loopback engine (AXI4 slave + AXI-Lite master + AXIS) |
+| `rtl/spw_loopback_dma.v` | Verilog engine with the host DMA: `spw_loopback_axi` (`HOST_DMA=1`) + axidmaZero Lite + buffer RAM |
+| `rtl/spw_dma_bus.v` | Host AXI4 interconnect of the DMA engine (engine registers, Lite registers, RAM) |
+| `rtl/spw_dma_ram_axi.v` / `rtl/spw_dma_ram.v` | AXI4 slave port for the DMA, and the 32-bit dual-port buffer RAM with byte enables |
 | `arty_a7100t.xdc` | Pin and clock constraints |
 | `build.py` | Vivado build launcher (`--hdl verilog|vhdl`) |
 | `build_arty.tcl` / `build_arty_vhdl.tcl` | Vivado batch scripts |
@@ -80,25 +87,27 @@ All four lit = link up and loopback self-check passed. `btn[0]` resets the desig
 | `ela_capture_demo.py` | fcapz ELA waveform capture of the live SpaceWire D/S lines |
 | `tb/` | cocotb functional sim (engine + core, internal loopback) |
 | `fpgacapZero/` | fpgacapZero debug-core RTL (git submodule) |
+| `../../third_party/axidmaZero/` | axidmaZero DMA RTL (git submodule, Apache-2.0); `scripts/axidmazero_gen.py` generates its ABI header into `build/axidmazero_gen/` |
 
 ## Host register map (AXI4, 32-bit)
 
 | Offset | Name | Access | Description |
 | --- | --- | --- | --- |
 | `0x00` | `EXAMPLE_ID` | RO | ASCII `SPWL` |
-| `0x04` | `EXAMPLE_VER` | RO | `0x000101xx`: example version 1.1 in `[31:8]`; the low byte is an ASCII HDL fingerprint: `V` (0x56) = Verilog build, `H` (0x48) = VHDL build |
+| `0x04` | `EXAMPLE_VER` | RO | `0x000102xx` in the Verilog DMA builds, `0x000101xx` in the VHDL register builds: example version in `[31:8]`; the low byte is an ASCII HDL fingerprint: `V` (0x56) = Verilog build, `H` (0x48) = VHDL build |
 | `0x08` | `SCRATCH` | RW | host R/W sanity word |
 | `0x0C` | `CTRL` | RW | `[0]` selftest_en (reset 1), `[1]` selftest_start, `[2]` soft_reset (re-runs bring-up; it takes effect at the next idle point between STATUS polls, so it never abandons an AXI-Lite transfer in flight), `[3]` selftest_loop (continuous free-running self-check) |
 | `0x10` | `STATUS` | RO | `[0]` link_running `[1]` busy `[2]` done `[3]` pass `[4]` tx_ready `[5]` rx_valid `[6]` bringup_done `[7]` axil_err (sticky, see below) `[11:8]` spw errors |
 | `0x14` | `SPW_COREID` | RO | SpaceWire `CORE_ID` read back over AXI-Lite (`SPWR`) |
 | `0x18` | `SPW_STATUS` | RO | last raw SpaceWire `STATUS` word |
-| `0x1C` | `TXDATA` | WO | data-mover push: `[7:0]` data `[8]` tlast `[9]` tuser(EEP) |
-| `0x20` | `RXDATA` | RO | data-mover pop: `[7:0]` data `[8]` tlast `[9]` tuser `[31]` valid |
+| `0x1C` | `TXDATA` | WO | data-mover push: `[7:0]` data `[8]` tlast `[9]` tuser(EEP). Ignored in the DMA builds |
+| `0x20` | `RXDATA` | RO | data-mover pop: `[7:0]` data `[8]` tlast `[9]` tuser `[31]` valid. Reads 0 in the DMA builds |
 | `0x24`/`0x28`/`0x2C` | `TXCOUNT`/`RXCOUNT`/`ERRCOUNT` | RO | self-check N-Char counts and PRBS/framing mismatches |
 | `0x30` | `PKTCOUNT` | RO | self-check packets received (EOP count) |
 | `0x34` | `ERRINJ` | RW | transmit-side fault injection (applied to the outgoing D/S before the pins, so it affects internal **and** external loopback): `[0]` freeze (hold D/S static, a disconnect) `[1]` invert outgoing `D` (corrupts the Data line, a parity/link error). Clear to `0` then pulse `CTRL` soft_reset to recover |
 | `0x38` | `TIMECODE` | RW | SpaceWire TimeCode loopback. Write `[7:0]` = time-code (`[7:6]` control + `[5:0]` time): the engine clears the received-valid then sends it over the link. Read `[5:0]` = last received time, `[7:6]` = control, `[31]` = valid (mirrors the core TIMECODE_RX, refreshed every status poll) |
-| `0x3C` | `SPW_VERSION` | RO | SpaceWire `VERSION` read back over AXI-Lite (`0x00010002` = 1.0.2: `[31:16]` major, `[15:8]` minor, `[7:0]` patch) |
+| `0x3C` | `SPW_VERSION` | RO | SpaceWire `VERSION` read back over AXI-Lite (`0x00010100` = 1.1.0: `[31:16]` major, `[15:8]` minor, `[7:0]` patch) |
+| `0x40` | `EXAMPLE_CAPS` | RO | `[0]` host_dma: 1 = the host data-mover is the axidmaZero DMA (Verilog builds), 0 = `TXDATA`/`RXDATA` (VHDL builds) |
 
 `STATUS[7]` (axil_err) is set when the SpaceWire core answers one of the
 engine's AXI-Lite transfers with an error response (`RRESP` or `BRESP` not
@@ -109,13 +118,60 @@ never starts; one after that only sets the flag. A `CTRL` soft reset clears the
 flag and re-runs bring-up. The bundled core always answers `OKAY`, and the
 host checks report a failure if the flag is ever set.
 
+The engine's receive FIFO (64 entries) drops `tready` to the core at 62
+entries: the ready and the FIFO write are both registered, so up to two
+characters are still in flight when it is raised. Before this, a host that
+let the FIFO fill lost characters (covered by `test_rx_fifo_no_overrun` and
+`test_dma_rx_backpressure`).
+
+## Host DMA (Verilog builds)
+
+The Verilog engine (`spw_loopback_dma`) replaces the `TXDATA`/`RXDATA`
+registers with an [axidmaZero](https://github.com/lcapossio/axidmaZero) Lite
+DMA (direct tier: one transfer per channel at a time, no descriptor ring). Its
+AXI-Stream ports carry the SpaceWire N-Chars, its AXI4 master reads and writes
+an 8 KiB on-chip RAM, and the host reaches the engine registers, the DMA
+registers and the RAM through the same EJTAG-AXI bridge:
+
+| Address | Target |
+| --- | --- |
+| `0x0000_0000`-`0x0000_FFFF` | engine registers (table above) |
+| `0x0001_0000`-`0x0001_FFFF` | axidmaZero Lite registers: management at `0x0001_0000` (ID `AXDZ`), TX channel at `0x0001_8000`, RX channel at `0x0001_8040` |
+| `0x1000_0000`-`0x1000_1FFF` | 8 KiB buffer RAM (32-bit, byte enables) |
+| anything else | `DECERR` |
+
+A packet is a buffer of payload bytes plus one marker byte:
+
+- **TX**: write the payload and one more byte (any value) to the RAM, then the
+  TX channel `ADDR` and `LEN` = payload + 1. The DMA drops the last byte and
+  sends EOP, or EEP when `LEN[17]` (`TLAST_TUSER`) is set.
+- **RX**: post a buffer (`ADDR`, then `LEN` = its capacity, a multiple of 4).
+  A received packet is written as its payload then a marker byte, `0x00` for
+  EOP or `0x01` for EEP; an EEP packet completes with `STATUS.BAD` and
+  `RESULT_CLASS` 1. `RESULT_BYTES` (`0x34`) is the byte count, marker included.
+  While no buffer is posted, the DMA holds the stream and the link's flow
+  control holds the sender.
+
+Bring each channel up with `CMD` = 1 (CONFIGURE) then 2 (ENABLE), and poll
+`STATUS[11]` (`DONE_VALID`). The self-check still runs from the engine
+(`CTRL[0]` = 1) and the DMA only sees the stream while `CTRL[0]` is 0.
+`host_loopback_test.py` reads `EXAMPLE_CAPS` and drives whichever data path
+the bitstream has; see `tb/spw_dma_host.py` for the full sequence (STOP,
+RESET and fault recovery) and the axidmaZero `docs/abi_lite.md` for the
+register reference.
+
 ## Build
 
-The fpgacapZero RTL is a git submodule. On a fresh checkout:
+The fpgacapZero RTL and, for the Verilog builds, the axidmaZero RTL are git
+submodules. On a fresh checkout:
 
 ```sh
-git submodule update --init examples/arty_a7100t/fpgacapZero
+git submodule update --init examples/arty_a7100t/fpgacapZero third_party/axidmaZero
 ```
+
+The Verilog builds generate the axidmaZero ABI header into
+`build/axidmazero_gen/` before Vivado runs (Python 3 only, no extra
+packages).
 
 Then build a bitstream (Vivado must be on `PATH`, or pass `--vivado`):
 
@@ -153,9 +209,20 @@ and checks, for both languages: the self-check and host data-mover loopbacks,
 continuous (loop) mode, stopping and restarting loop mode mid-stream, START
 while a loop run is active, soft reset mid-run, error injection + recovery
 (with a clean self-check after each recovery), TimeCode loopback, EEP
-round-trip, and fault-under-load recovery (10 tests). A monitor runs alongside
-every test and fails it if the engine ever retracts or changes a TX AXI-Stream
-beat before the core accepts it.
+round-trip, fault-under-load recovery, and a packet longer than the RX FIFO
+held by flow control until the host reads it (11 tests). A monitor runs
+alongside every test and fails it if the engine ever retracts or changes a TX
+AXI-Stream beat before the core accepts it. The Verilog runner runs this set
+on both engines: the register build and the DMA build (`HOST_DMA=1`), where
+the data-mover and EEP tests go through the DMA.
+
+`tb/spw_loopback_dma_cocotb.py` (7 tests, DMA build) checks the host address
+map (DMA ID and ABI, RAM bursts and byte strobes, `DECERR` past the RAM and
+on unmapped addresses), packets of 0 to 511 bytes with EOP and EEP, an RX
+stream held with no buffer posted (`NORES`) then delivered whole, a
+truncated receive, STOP and RESET in the middle of a received packet,
+switching between self-check and DMA mode, and a DMA fault on an address
+outside the RAM, with recovery.
 
 A second set (`tb/spw_loopback_stall_cocotb.py`, 2 tests, run with the core
 as-is and again through `tb/axil_stall_shim`, which delays every AXI-Lite
@@ -281,7 +348,7 @@ fcapz --backend hw_server --port 3121 --tap xc7a100t \
     --program examples/arty_a7100t/spw_arty_a7100t_top.bit \
     axi-read 0x00            # -> 0x5350574C "SPWL"
 fcapz --backend hw_server --port 3121 --tap xc7a100t axi-read 0x14   # -> 0x53505752 "SPWR"
-fcapz --backend hw_server --port 3121 --tap xc7a100t axi-read 0x3C   # -> 0x00010002 (1.0.2)
+fcapz --backend hw_server --port 3121 --tap xc7a100t axi-read 0x3C   # -> 0x00010100 (1.1.0)
 ```
 
 ### Hardware results
@@ -303,13 +370,24 @@ with fpgacapZero main (`3f26e61`), and on 2026-11-08 with fpgacapZero main
 `ela_capture_demo.py` were run on each build: 28/28 PASS. The packet counts
 below are from the earlier runs. On 2026-12-13 the builds with core version
 1.0.1 (PR #8) passed the same seven checks each (28/28). On 2026-12-14 the
-builds listed under
-[FPGA resource usage and timing](#fpga-resource-usage-and-timing), with core
-version 1.0.2, passed them again (28/28). In their basic check, the engine read the
+builds with core version 1.0.2 passed them again (28/28). In their basic check, the engine read the
 core `VERSION` (core offset `0x04`) over AXI-Lite during bring-up, and the host
 read it from engine offset `0x3C`: `0x00010002` (1.0.2) on all four. In their `--stress 60` runs, generic Verilog and VHDL looped back
 3,501,134 and 3,497,971 packets (about 59.5M chars), and fast Verilog and VHDL
 34,970,769 and 34,946,996 packets (about 594M chars), all with ERR=0.
+On 2026-12-20 the builds listed under
+[FPGA resource usage and timing](#fpga-resource-usage-and-timing), with core
+version 1.1.0 (Verilog with the host DMA), passed the same seven checks each
+(28/28) and read `0x00010100` (1.1.0) from `0x3C`. On both Verilog builds the
+basic check read example version `0x00010256`, found axidmaZero (`AXDZ`,
+`LITE_INFO` `0x02B00006`), read back the last word of the buffer RAM and
+looped a 5-byte and a 256-byte packet through the DMA; the VHDL builds read
+`0x00010148` and used the `TXDATA`/`RXDATA` data-mover. The `--stress 60` runs
+looped back 3,502,190 (generic Verilog), 3,498,892 (generic VHDL), 34,982,247
+(fast Verilog) and 34,971,592 (fast VHDL) packets, all with ERR=0. A host
+restart with the RX channel left posted (state `RUNNING`, `BUSY` set) was also
+checked on the generic Verilog build: the host's DMA bring-up stopped and
+reset the channel and the next round trip (7 bytes + EEP) passed.
 
 | Check | generic Verilog (10 Mbit/s) | generic VHDL (10 Mbit/s) | fast Verilog (100 Mbit/s) | fast VHDL (100 Mbit/s) |
 | --- | --- | --- | --- | --- |
@@ -324,8 +402,13 @@ read it from engine offset `0x3C`: `0x00010002` (1.0.2) on all four. In their `-
 Whole design (SpaceWire core + loopback engine + fpgacapZero debug cores: 2 ELA,
 2 EIO, EJTAG-AXI bridge) on `xc7a100tcsg324-1` (Artix-7), Vivado 2025.2, default
 implementation strategy, fpgacapZero main (`211d70a`). All four builds use
-core version 1.0.2 and were built on 2026-12-14. Post-route, all
-timing constraints met. In the
+core version 1.1.0 and were built on 2026-12-20; the Verilog
+builds include the host DMA (axidmaZero `a00fd92`: Lite, direct tier,
+`MAX_BURST` 16, plus the 8 KiB buffer RAM and the host bus), the VHDL builds
+the `TXDATA`/`RXDATA` data-mover. Post-route, all timing constraints met. The
+DMA adds about 1,350 LUTs, 1,350 registers and 2.5 BRAM tiles (the buffer RAM
+is four RAMB18, one per byte lane) to the Verilog builds compared with their
+2026-12-14 register builds (core version 1.0.2). In the
 November 2026 builds, moving from fpgacapZero `44d1059` to `211d70a` added
 280-610 LUTs and about 300 registers with unchanged SpaceWire core and engine
 RTL; the growth came from the upstream debug-core additions (core manager,
@@ -333,10 +416,10 @@ burst readout and reset hardening).
 
 | Build | HDL | Clocks | LUTs | Registers | BRAM | BUFG | MMCM | Setup WNS | Link rate |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| generic | Verilog | clk 100 MHz | 4439 (7.0%) | 5147 (4.1%) | 4 | 3 | 0 | +2.062 ns | ~10 Mbit/s |
-| fast | Verilog | clk 100, rxclk 150, txclk 100 MHz | 4510 (7.1%) | 5319 (4.2%) | 4 | 6 | 1 | +1.586 ns | 100 Mbit/s |
-| generic | VHDL | clk 100 MHz | 4525 (7.1%) | 5162 (4.1%) | 4 | 3 | 0 | +1.825 ns | ~10 Mbit/s |
-| fast | VHDL | clk 100, rxclk 150, txclk 100 MHz | 4617 (7.3%) | 5335 (4.2%) | 4 | 6 | 1 | +1.010 ns | 100 Mbit/s |
+| generic | Verilog (DMA) | clk 100 MHz | 5787 (9.1%) | 6495 (5.1%) | 6.5 | 3 | 0 | +1.946 ns | ~10 Mbit/s |
+| fast | Verilog (DMA) | clk 100, rxclk 150, txclk 100 MHz | 5878 (9.3%) | 6667 (5.3%) | 6.5 | 6 | 1 | +1.430 ns | 100 Mbit/s |
+| generic | VHDL | clk 100 MHz | 4535 (7.2%) | 5162 (4.1%) | 4 | 3 | 0 | +2.672 ns | ~10 Mbit/s |
+| fast | VHDL | clk 100, rxclk 150, txclk 100 MHz | 4623 (7.3%) | 5335 (4.2%) | 4 | 6 | 1 | +1.210 ns | 100 Mbit/s |
 
 The fast build adds the MMCM (1) and extra clock buffers for the separate
 `rxclk`/`txclk` domains and the oversampling fast RX/TX front ends. Its setup

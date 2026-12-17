@@ -5,3 +5,6 @@
 	path = third_party/cocotbext-axi
 	url = https://github.com/bard0-design/cocotbext-axi
 	branch = spw-protocol-compliance
+[submodule "third_party/axidmaZero"]
+	path = third_party/axidmaZero
+	url = https://github.com/lcapossio/axidmaZero

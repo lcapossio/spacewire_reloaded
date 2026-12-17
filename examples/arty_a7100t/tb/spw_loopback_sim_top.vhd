@@ -92,7 +92,7 @@ begin
             txfifosize_bits => 11,
             AXI_ADDR_WIDTH  => 8,
             CORE_ID         => x"53505752",
-            VERSION         => x"00010002")
+            VERSION         => x"00010100")
         port map (
             clk => clk, rxclk => clk, txclk => clk, rst => rst,
             s_axi_awaddr => ss_awaddr, s_axi_awvalid => ss_awvalid, s_axi_awready => ss_awready,

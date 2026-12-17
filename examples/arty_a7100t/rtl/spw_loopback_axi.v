@@ -13,8 +13,10 @@
  *    STATUS so link state is visible to the host, LEDs and EIO;
  *  - owns the SpaceWire N-Char AXI-Stream TX/RX ports and drives them either
  *    from a fabric self-check pattern generator/checker (selftest mode, the
- *    reset default so the board self-tests with no host) or from host
- *    register accesses (data-mover mode).
+ *    reset default so the board self-tests with no host) or from the host
+ *    data path (data-mover mode): register accesses (TXDATA/RXDATA) when
+ *    HOST_DMA = 0, or an axidmaZero DMA's streams (the dma_tx_* / dma_rx_*
+ *    ports, see spw_loopback_dma.v) when HOST_DMA = 1.
  *
  * The host register map (AXI4 slave, byte offsets, 32-bit little-endian):
  *   0x00 EXAMPLE_ID  RO  ASCII "SPWL"
@@ -33,8 +35,10 @@
  *   0x14 SPW_COREID  RO  CORE_ID read back from spw_axi_top over AXI-Lite
  *   0x18 SPW_STATUS  RO  last raw spw_axi_top STATUS word polled
  *   0x1C TXDATA      WO  data-mover push: [7:0]=data [8]=tlast [9]=tuser(EEP)
+ *                        (ignored when HOST_DMA = 1)
  *   0x20 RXDATA      RO  data-mover pop:  [7:0]=data [8]=tlast [9]=tuser
  *                        [31]=valid (1 if a beat was returned, else FIFO empty)
+ *                        (reads 0 when HOST_DMA = 1)
  *   0x24 TXCOUNT     RO  N-Chars transmitted (self-check or data-mover)
  *   0x28 RXCOUNT     RO  N-Chars received
  *   0x2C ERRCOUNT    RO  self-check PRBS/framing mismatches
@@ -52,6 +56,8 @@
  *                          (mirrors spw_axi_top TIMECODE_RX, refreshed every poll)
  *   0x3C SPW_VERSION RO  VERSION read back from spw_axi_top over AXI-Lite
  *                        ([31:16] major, [15:8] minor, [7:0] patch)
+ *   0x40 EXAMPLE_CAPS RO [0] host data path is the DMA (HOST_DMA = 1); 0: the
+ *                        TXDATA/RXDATA registers
  *
  * spw error bits are visible in STATUS[11:8] and SPW_STATUS[11:8] (sticky). A
  * CTRL[2] soft_reset re-runs bring-up, which first W1C-clears the sticky errors
@@ -93,7 +99,8 @@ module spw_loopback_axi #(
     parameter [31:0] EXAMPLE_VER = 32'h00010156, // low byte 'V' = Verilog
     parameter [7:0]  LINK_TXDIVCNT = 8'd9,       // ~ sysfreq/(divcnt+1) run rate
     parameter [7:0]  SELFTEST_LEN  = 8'd16,      // PRBS data bytes per packet
-    parameter [7:0]  SELFTEST_PKTS = 8'd4        // back-to-back packets per run
+    parameter [7:0]  SELFTEST_PKTS = 8'd4,       // back-to-back packets per run
+    parameter integer HOST_DMA     = 0           // 1: data-mover mode uses dma_tx/dma_rx
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -157,6 +164,22 @@ module spw_loopback_axi #(
     output reg         s_axis_tready,
     input  wire        s_axis_tlast,
     input  wire [0:0]  s_axis_tuser,
+
+    // ---- Host data path streams (used when HOST_DMA = 1, else ignored) ----
+    // dma_tx: N-Chars to send (from the DMA's TX stream); the TLAST beat is
+    // the end marker, its data byte dropped, TUSER selecting EEP.
+    input  wire [7:0]  dma_tx_tdata,
+    input  wire        dma_tx_tvalid,
+    output wire        dma_tx_tready,
+    input  wire        dma_tx_tlast,
+    input  wire        dma_tx_tuser,
+    // dma_rx: received N-Chars (to the DMA's RX stream); the end marker is a
+    // final beat of its own (0x00 EOP, 0x01 EEP with TUSER).
+    output wire [7:0]  dma_rx_tdata,
+    output wire        dma_rx_tvalid,
+    input  wire        dma_rx_tready,
+    output wire        dma_rx_tlast,
+    output wire        dma_rx_tuser,
 
     // ---- Status sideband (EIO / LED / ELA) ----
     output wire        link_running,
@@ -225,6 +248,12 @@ module spw_loopback_axi #(
     wire rxfifo_empty = (rxfifo_wptr == rxfifo_rptr);
     wire rxfifo_full  = (rxfifo_wptr[RXFIFO_AW-1:0] == rxfifo_rptr[RXFIFO_AW-1:0]) &&
                         (rxfifo_wptr[RXFIFO_AW] != rxfifo_rptr[RXFIFO_AW]);
+    // s_axis_tready is registered and the FIFO write is one clock after the
+    // handshake, so a ready decided on this clock's level can still see three
+    // more beats land (the handshakes of the previous, this and the next
+    // clock): stop taking beats with three entries or fewer free.
+    wire [RXFIFO_AW:0] rxfifo_level = rxfifo_wptr - rxfifo_rptr;
+    wire rxfifo_afull = (rxfifo_level >= (1 << RXFIFO_AW) - 2);
     reg  rxfifo_push;
     reg  rxfifo_pop;
     reg  [9:0] rxfifo_wdata;   // beat captured at the RX handshake cycle
@@ -237,6 +266,21 @@ module spw_loopback_axi #(
     reg [9:0] dm_tx_beat;       // {tuser,tlast,tdata}
     reg       dm_tx_pending;
     reg       dm_tx_push;
+    reg [9:0] dm_tx_hold;       // beat waiting for the AXIS register
+
+    // Host data path: the TXDATA/RXDATA registers, or the DMA streams. The
+    // DMA streams move only in data-mover mode (selftest_en = 0); they use
+    // the same one-beat TX holding register and RX FIFO as the registers.
+    wire       dma_mode     = (HOST_DMA != 0) && !selftest_en_r;
+    assign dma_tx_tready    = dma_mode && !dm_tx_pending;
+    wire       host_tx_push = (HOST_DMA != 0) ? (dma_tx_tvalid && dma_tx_tready) : dm_tx_push;
+    wire [9:0] host_tx_beat = (HOST_DMA != 0) ? {dma_tx_tuser, dma_tx_tlast, dma_tx_tdata}
+                                              : dm_tx_beat;
+    assign dma_rx_tvalid    = dma_mode && !rxfifo_empty;
+    assign dma_rx_tdata     = rxfifo_dout[7:0];
+    assign dma_rx_tlast     = rxfifo_dout[8];
+    assign dma_rx_tuser     = rxfifo_dout[9];
+    wire       rxfifo_take  = (HOST_DMA != 0) ? (dma_rx_tvalid && dma_rx_tready) : rxfifo_pop;
 
     // ====================================================================
     // AXI-Lite master bring-up + status poll FSM.
@@ -565,6 +609,7 @@ module spw_loopback_axi #(
             s_axis_tready   <= 1'b0;
             rxfifo_push     <= 1'b0;
             dm_tx_pending   <= 1'b0;
+            dm_tx_hold      <= 10'd0;
         end else begin
             rxfifo_push <= 1'b0;
 
@@ -717,9 +762,9 @@ module spw_loopback_axi #(
                 check_active    <= 1'b0;
                 // TX: drain the one-beat holding register into AXIS.
                 if (dm_tx_pending && !m_axis_tvalid) begin
-                    m_axis_tdata  <= dm_tx_beat[7:0];
-                    m_axis_tlast  <= dm_tx_beat[8];
-                    m_axis_tuser  <= dm_tx_beat[9];
+                    m_axis_tdata  <= dm_tx_hold[7:0];
+                    m_axis_tlast  <= dm_tx_hold[8];
+                    m_axis_tuser  <= dm_tx_hold[9];
                     m_axis_tvalid <= 1'b1;
                 end
                 if (m_axis_tvalid && m_axis_tready) begin
@@ -730,7 +775,7 @@ module spw_loopback_axi #(
                 // RX: capture into FIFO whenever space allows. Latch the beat
                 // at the handshake cycle so the FIFO write (next cycle) uses the
                 // correct data, not the following beat.
-                s_axis_tready <= !rxfifo_full;
+                s_axis_tready <= !rxfifo_afull;
                 if (s_axis_tvalid && s_axis_tready) begin
                     rxfifo_push  <= 1'b1;
                     rxfifo_wdata <= {s_axis_tuser[0], s_axis_tlast, s_axis_tdata};
@@ -738,7 +783,10 @@ module spw_loopback_axi #(
                 end
                 // A new host push wins over a same-cycle drain (rare for a
                 // slow JTAG host that writes one beat at a time).
-                if (dm_tx_push) dm_tx_pending <= 1'b1;
+                if (host_tx_push) begin
+                    dm_tx_pending <= 1'b1;
+                    dm_tx_hold    <= host_tx_beat;
+                end
             end
         end
     end
@@ -753,7 +801,7 @@ module spw_loopback_axi #(
                 rxfifo_mem[rxfifo_wptr[RXFIFO_AW-1:0]] <= rxfifo_wdata;
                 rxfifo_wptr <= rxfifo_wptr + 1'b1;
             end
-            if (rxfifo_pop && !rxfifo_empty) begin
+            if (rxfifo_take && !rxfifo_empty) begin
                 rxfifo_rptr <= rxfifo_rptr + 1'b1;
             end
         end
@@ -822,8 +870,10 @@ module spw_loopback_axi #(
                                 end
                             end
                             8'h1C: begin // TXDATA push (data-mover)
-                                dm_tx_beat <= s_axi_wdata[9:0];
-                                dm_tx_push <= 1'b1;
+                                if (HOST_DMA == 0) begin
+                                    dm_tx_beat <= s_axi_wdata[9:0];
+                                    dm_tx_push <= 1'b1;
+                                end
                             end
                             8'h34: begin // ERRINJ (internal-loopback error inject)
                                 if (s_axi_wstrb[0]) errinj_r <= s_axi_wdata[1:0];
@@ -879,7 +929,7 @@ module spw_loopback_axi #(
                                    selftest_busy_r, link_running};
                 8'h14: reg_read = spw_coreid_r;
                 8'h18: reg_read = spw_status_r;
-                8'h20: reg_read = rxfifo_empty ? 32'd0
+                8'h20: reg_read = (HOST_DMA != 0 || rxfifo_empty) ? 32'd0
                                   : {1'b1, 21'd0, rxfifo_dout[9], rxfifo_dout[8], rxfifo_dout[7:0]};
                 8'h24: reg_read = txcount_r;
                 8'h28: reg_read = rxcount_r;
@@ -888,6 +938,7 @@ module spw_loopback_axi #(
                 8'h34: reg_read = {30'd0, errinj_r};  // error-injection control
                 8'h38: reg_read = spw_tc_rx_r;        // received time-code mirror
                 8'h3C: reg_read = spw_version_r;      // SpaceWire VERSION readback
+                8'h40: reg_read = {31'd0, HOST_DMA != 0}; // EXAMPLE_CAPS
                 default: reg_read = 32'd0;
             endcase
         end
@@ -919,7 +970,7 @@ module spw_loopback_axi #(
                         s_axi_rvalid  <= 1'b1;
                         s_axi_rlast   <= (s_axi_arlen == 8'd0);
                         // Pop RX FIFO once per RXDATA read that returns data.
-                        if ((s_axi_araddr[31:8] == 24'd0) &&
+                        if ((HOST_DMA == 0) && (s_axi_araddr[31:8] == 24'd0) &&
                             (s_axi_araddr[7:0] == 8'h20) && !rxfifo_empty)
                             rxfifo_pop <= 1'b1;
                         r_state <= R_DATA;
@@ -937,7 +988,7 @@ module spw_loopback_axi #(
                             r_len       <= r_len - 8'd1;
                             s_axi_rdata <= reg_read(r_addr + 32'd4);
                             s_axi_rlast <= (r_len == 8'd1);
-                            if (((r_addr + 32'd4) == 32'h20) && !rxfifo_empty)
+                            if ((HOST_DMA == 0) && ((r_addr + 32'd4) == 32'h20) && !rxfifo_empty)
                                 rxfifo_pop <= 1'b1;
                         end
                     end

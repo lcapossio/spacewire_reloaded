@@ -8,7 +8,9 @@ Talks to the programmed board over JTAG and checks, end to end:
   * example identity and the SpaceWire CORE_ID and VERSION read back through
     AXI-Lite,
   * automatic link bring-up and the fabric self-check result/counters,
-  * a host-driven loopback through the AXI data-mover (TXDATA/RXDATA),
+  * a host-driven loopback through the AXI data-mover: the TXDATA/RXDATA
+    registers, or in the DMA builds (EXAMPLE_CAPS[0] = 1, the Verilog
+    images) the axidmaZero Lite DMA with its buffers in an on-chip RAM,
   * the same status mirrored on the EIO probe inputs.
 
 Requires the fcapz host package (``pip install`` the fpgacapZero host) and a
@@ -53,6 +55,27 @@ PKTCOUNT    = 0x30
 ERRINJ      = 0x34
 TIMECODE    = 0x38
 SPW_VERSION = 0x3C
+EXAMPLE_CAPS = 0x40      # [0]: host data path is the axidmaZero DMA
+CAPS_HOST_DMA = 1 << 0
+
+# axidmaZero Lite DMA of the DMA builds (spw_loopback_dma.v): register window,
+# direct-tier channel registers (third_party/axidmaZero docs/abi_lite.md) and
+# the buffer RAM, all on the same bridge.
+LITE_ID      = 0x0001_0000
+LITE_INFO    = 0x0001_003C
+DMA_TX, DMA_RX = 0x0001_8000, 0x0001_8040
+CH_CMD, CH_STATUS, CH_ADDR, CH_LEN = 0x00, 0x04, 0x08, 0x0C
+CH_ERROR_INFO, CH_RESULT = 0x24, 0x34
+Q_CONFIGURE, Q_ENABLE, Q_STOP, Q_RESET = 1, 2, 3, 4
+S_DISABLED, S_RUNNING, S_STOPPING, S_QUIESCENT, S_FAULT = 0, 2, 3, 4, 5
+DST_STATE = 0x7
+DST_MEM_QUIET, DST_STREAM_QUIET = 1 << 4, 1 << 5
+DST_BUSY, DST_DONE_VALID, DST_BAD = 1 << 10, 1 << 11, 1 << 12
+LEN_TLAST_TUSER = 1 << 17
+EXPECT_LITE_ID = 0x4158445A    # "AXDZ"
+DMA_MEM = 0x1000_0000          # 8 KiB buffer RAM
+DMA_MEM_BYTES = 8192
+DMA_TX_BUF, DMA_RX_BUF = DMA_MEM, DMA_MEM + 0x1000
 
 TC_VALID    = 1 << 31     # TIMECODE read: a time-code was received
 BEAT_TLAST  = 1 << 8
@@ -78,8 +101,10 @@ CTRL_SELFTEST_LOOP = 1 << 3
 
 EXPECT_EXAMPLE_ID = 0x5350574C  # "SPWL"
 EXPECT_SPW_COREID = 0x53505752  # "SPWR"
-EXPECT_SPW_VERSION = 0x00010002  # 1.0.2: [31:16] major, [15:8] minor, [7:0] patch
-EXPECT_EXAMPLE_VER = 0x000101    # EXAMPLE_VER[31:8]; [7:0] is the HDL fingerprint
+EXPECT_SPW_VERSION = 0x00010100  # 1.1.0: [31:16] major, [15:8] minor, [7:0] patch
+# EXAMPLE_VER[31:8] by host data path ([7:0] is the HDL fingerprint):
+# 1.01 the TXDATA/RXDATA register build, 1.02 the DMA build
+EXPECT_EXAMPLE_VER = {False: 0x000101, True: 0x000102}
 SELFTEST_LEN = 16
 SELFTEST_PKTS = 4
 
@@ -124,6 +149,118 @@ def poll_clear(fn, mask, tries=2000, delay=0.002):
     raise CheckError(f"timeout waiting for {mask:#x} to clear (last {val:#010x})")
 
 
+def has_dma(axi) -> bool:
+    return bool(axi.axi_read(EXAMPLE_CAPS) & CAPS_HOST_DMA)
+
+
+def dma_state_wait(axi, ch, cond, what, tries=2000):
+    st = 0
+    for _ in range(tries):
+        st = axi.axi_read(ch + CH_STATUS)
+        if cond(st):
+            return st
+        time.sleep(0.002)
+    raise CheckError(f"DMA channel {ch:#x}: timeout waiting for {what} (STATUS={st:#010x})")
+
+
+def dma_init(axi):
+    """Bring both DMA channels to RUNNING and idle, whatever an earlier run
+    left behind (the usb_blaster and ftdi backends do not reprogram): a
+    transfer still posted is stopped, a fault waits for the memory (TX: and
+    stream) side to go quiet, and the channel is RESET, then CONFIGURE and
+    ENABLE (third_party/axidmaZero docs/abi_lite.md, sections 7 and 13)."""
+    for ch in (DMA_TX, DMA_RX):
+        st = axi.axi_read(ch + CH_STATUS)
+        state = st & DST_STATE
+        if state == S_RUNNING and not st & DST_BUSY:
+            continue
+        if state == S_RUNNING:
+            axi.axi_write(ch + CH_CMD, Q_STOP)
+            state = S_STOPPING
+        if state == S_STOPPING:
+            dma_state_wait(axi, ch, lambda v: v & DST_STATE == S_QUIESCENT, "QUIESCENT")
+        elif state == S_FAULT:
+            quiet = DST_MEM_QUIET | (DST_STREAM_QUIET if ch == DMA_TX else 0)
+            dma_state_wait(axi, ch, lambda v: v & quiet == quiet, "the fault to quiesce")
+        if state != S_DISABLED:
+            print(f"  DMA channel {ch:#x}: reset from STATUS={st:#010x}")
+            axi.axi_write(ch + CH_CMD, Q_RESET)
+            dma_state_wait(axi, ch, lambda v: v & DST_STATE == S_DISABLED, "DISABLED")
+        axi.axi_write(ch + CH_CMD, Q_CONFIGURE)
+        axi.axi_write(ch + CH_CMD, Q_ENABLE)
+        dma_state_wait(axi, ch, lambda v: v & DST_STATE == S_RUNNING, "RUNNING")
+
+
+def dma_wait(axi, ch, tries=2000):
+    """Poll a DMA channel until its transfer completes; return STATUS."""
+    st = 0
+    for _ in range(tries):
+        st = axi.axi_read(ch + CH_STATUS)
+        if st & DST_DONE_VALID:
+            return st
+        if st & 0x7 == S_FAULT:
+            info = axi.axi_read(ch + CH_ERROR_INFO)
+            raise CheckError(f"DMA channel {ch:#x} FAULT (STATUS={st:#010x} "
+                             f"ERROR_INFO={info:#010x})")
+        time.sleep(0.002)
+    raise CheckError(f"DMA channel {ch:#x} never completed (STATUS={st:#010x})")
+
+
+def mem_write(axi, addr, data):
+    raw = bytes(data) + bytes(-len(data) % 4)
+    for i in range(0, len(raw), 4):
+        axi.axi_write(addr + i, int.from_bytes(raw[i:i + 4], "little"))
+
+
+def mem_read(axi, addr, n):
+    out = bytearray()
+    for i in range(0, n, 4):
+        out += axi.axi_read(addr + i).to_bytes(4, "little")
+    return bytes(out[:n])
+
+
+def host_roundtrip(axi, payload, eep=False, dma=False):
+    """Send one packet through the host data path and receive it.
+
+    Returns the received beats in the RXDATA layout ({tuser, tlast, data}
+    with BEAT_VALID): the payload bytes, then the end marker with BEAT_TLAST
+    (and BEAT_TUSER for an EEP). On the DMA builds a TX buffer is the payload
+    plus one marker byte (LEN = payload + 1; LEN.TLAST_TUSER selects EEP), and
+    a received packet is its payload plus the marker byte (0x00 EOP, 0x01 EEP
+    with STATUS.BAD); that is mapped onto the same layout.
+    """
+    if dma:
+        cap = max(4, (len(payload) + 1 + 3) & ~3)
+        axi.axi_write(DMA_RX + CH_ADDR, DMA_RX_BUF)
+        axi.axi_write(DMA_RX + CH_LEN, cap)
+        mem_write(axi, DMA_TX_BUF, list(payload) + [0])
+        axi.axi_write(DMA_TX + CH_ADDR, DMA_TX_BUF)
+        axi.axi_write(DMA_TX + CH_LEN, (len(payload) + 1) | (LEN_TLAST_TUSER if eep else 0))
+        dma_wait(axi, DMA_TX)
+        st = dma_wait(axi, DMA_RX)
+        n = axi.axi_read(DMA_RX + CH_RESULT) & 0xFFFF
+        data = mem_read(axi, DMA_RX_BUF, n)
+        if n == 0:
+            raise CheckError("DMA: empty RX result")
+        bad = bool(st & DST_BAD)
+        return ([BEAT_VALID | b for b in data[:-1]]
+                + [BEAT_VALID | BEAT_TLAST | (BEAT_TUSER if bad else 0) | data[-1]])
+
+    for b in payload:
+        axi.axi_write(TXDATA, b)                                        # data chars
+    axi.axi_write(TXDATA, BEAT_TLAST | (BEAT_TUSER if eep else 0))       # EOP / EEP
+    got = []
+    for _ in range(4000):
+        val = axi.axi_read(RXDATA)
+        if val & BEAT_VALID:
+            got.append(val)
+            if val & BEAT_TLAST:
+                return got
+        else:
+            time.sleep(0.002)
+    raise CheckError("data-mover: no end of packet looped back")
+
+
 def make_transport(args):
     if args.backend == "usb_blaster":
         # Intel/Altera boards (e.g. the DE25-Nano example): Quartus quartus_stp
@@ -160,9 +297,20 @@ def run(args) -> int:
     expect(axi.axi_read(EXAMPLE_ID) == EXPECT_EXAMPLE_ID, "EXAMPLE_ID == 'SPWL'")
     ver = axi.axi_read(EXAMPLE_VER)
     hdl = {ord("V"): "Verilog", ord("H"): "VHDL"}.get(ver & 0xFF, "unknown")
-    print(f"  example version: {ver:#010x}  (live build = {hdl})")
-    expect((ver >> 8) == EXPECT_EXAMPLE_VER and (ver & 0xFF) in (ord("V"), ord("H")),
+    dma = has_dma(axi)
+    print(f"  example version: {ver:#010x}  (live build = {hdl}, host data path = "
+          f"{'axidmaZero DMA' if dma else 'TXDATA/RXDATA registers'})")
+    expect((ver >> 8) == EXPECT_EXAMPLE_VER[dma] and (ver & 0xFF) in (ord("V"), ord("H")),
            f"EXAMPLE_VER carries a valid HDL fingerprint ({hdl})")
+    if dma:
+        expect(axi.axi_read(LITE_ID) == EXPECT_LITE_ID,
+               "axidmaZero Lite ID 'AXDZ' at 0x0001_0000")
+        info = axi.axi_read(LITE_INFO)
+        expect(not info & 1 and info & (1 << 25),
+               f"Lite build: direct tier with TX_USER (LITE_INFO={info:#010x})")
+        last = DMA_MEM + DMA_MEM_BYTES - 4
+        axi.axi_write(last, 0x5A5AA5A5)
+        expect(axi.axi_read(last) == 0x5A5AA5A5, "DMA buffer RAM read-back (last word)")
 
     # --- out-of-range decode must not alias the register map ---
     expect(axi.axi_read(0x100) == 0x0, "unmapped 0x100 reads 0 (no 0x100 aliasing)")
@@ -196,25 +344,18 @@ def run(args) -> int:
     # --- host-driven data-mover loopback ---
     axi.axi_write(CTRL, 0x0)              # selftest_en = 0 -> manual control
     time.sleep(0.01)
+    if dma:
+        dma_init(axi)
     payload = [0xA5, 0x5A, 0x00, 0xFF, 0x10]
-    for b in payload:
-        axi.axi_write(TXDATA, b)          # data chars
-    axi.axi_write(TXDATA, 1 << 8)         # EOP (tlast=1, data=0)
-
-    got = []
-    for _ in range(2000):
-        val = axi.axi_read(RXDATA)
-        if val & (1 << 31):
-            got.append(val)
-            if val & (1 << 8):            # tlast
-                break
-        else:
-            time.sleep(0.002)
-    else:
-        raise CheckError("data-mover: no EOP looped back")
+    got = host_roundtrip(axi, payload, dma=dma)
     rx_data = [g & 0xFF for g in got[:-1]]
     expect(rx_data == payload, f"data-mover loopback payload {rx_data} == {payload}")
-    expect((got[-1] & (1 << 8)) and not (got[-1] & (1 << 9)), "data-mover EOP terminal beat")
+    expect((got[-1] & BEAT_TLAST) and not (got[-1] & BEAT_TUSER), "data-mover EOP terminal beat")
+    if dma:
+        big = [(i * 37 + 11) & 0xFF for i in range(256)]
+        got = host_roundtrip(axi, big, dma=True)
+        expect([g & 0xFF for g in got[:-1]] == big and not got[-1] & BEAT_TUSER,
+               "DMA loopback of a 256-byte packet")
     # before the EIO step: on the USB-Blaster it replaces the JTAG transport
     expect_bus_clean(axi)
 
@@ -399,28 +540,18 @@ def run_eep(args) -> int:
     axi.axi_write(CTRL, 0x0)  # data-mover mode
     poll(lambda: axi.axi_read(STATUS), ST_LINK_RUNNING)
 
-    def send_and_pop(term_beat):
-        axi.axi_write(TXDATA, 0x42)         # one data char
-        axi.axi_write(TXDATA, term_beat)    # terminator (EOP or EEP)
-        got = []
-        for _ in range(4000):
-            val = axi.axi_read(RXDATA)
-            if val & BEAT_VALID:
-                got.append(val)
-                if val & BEAT_TLAST:
-                    return got
-            else:
-                time.sleep(0.002)
-        raise CheckError("no end-of-packet received in data-mover loopback")
-
-    got = send_and_pop(BEAT_TUSER | BEAT_TLAST)
+    dma = has_dma(axi)
+    print(f"  host data path: {'axidmaZero DMA' if dma else 'TXDATA/RXDATA registers'}")
+    if dma:
+        dma_init(axi)
+    got = host_roundtrip(axi, [0x42], eep=True, dma=dma)
     print(f"  EEP packet beats: {[hex(g & 0x3FF) for g in got]}")
     expect((got[0] & 0xFF) == 0x42, "data char delivered before terminator")
     expect((got[0] & BEAT_TUSER) == 0, "data char not flagged EEP")
     expect(bool(got[-1] & BEAT_TLAST), "EEP marked as end of packet (tlast)")
     expect(bool(got[-1] & BEAT_TUSER), "EEP terminator has tuser=1")
 
-    got = send_and_pop(BEAT_TLAST)
+    got = host_roundtrip(axi, [0x42], dma=dma)
     print(f"  EOP packet beats: {[hex(g & 0x3FF) for g in got]}")
     expect(bool(got[-1] & BEAT_TLAST), "EOP marked as end of packet (tlast)")
     expect((got[-1] & BEAT_TUSER) == 0, "EOP terminator has tuser=0")

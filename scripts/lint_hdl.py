@@ -17,6 +17,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import axidmazero_gen
+
 ROOT = Path(__file__).resolve().parents[1]
 # GHDL library + object files (the GCC/LLVM backends write one .o per design
 # unit) go here, under the ignored build/ tree, never into the repo root.
@@ -48,6 +50,11 @@ VERILOG_SOURCES = [
     "rtl/verilog/spw_axi_lite_regs.v",
     "rtl/verilog/spw_axi_top.v",
     "examples/arty_a7100t/rtl/spw_loopback_axi.v",
+    # The DMA build's glue around the axidmaZero Lite core, and the core
+    # itself (third-party, linted as a library: it is part of every Verilog
+    # example image; its headers come from scripts/axidmazero_gen.py).
+    *axidmazero_gen.DMA_GLUE_RTL,
+    *axidmazero_gen.LITE_RTL,
     "examples/arty_a7100t/tb/axil_stall_shim.v",
     "examples/arty_a7100t/tb/spw_loopback_sim_top.v",
     # DE25-Nano top with its vendor-wrapper sim stubs. The Quartus-only wrappers
@@ -82,6 +89,11 @@ VERILOG_RTL_SOURCES = [
     "rtl/verilog/spw_axi_lite_regs.v",
     "rtl/verilog/spw_axi_top.v",
     "examples/arty_a7100t/rtl/spw_loopback_axi.v",
+    # The DMA build's glue around the axidmaZero Lite core, and the core
+    # itself (third-party, linted as a library: it is part of every Verilog
+    # example image; its headers come from scripts/axidmazero_gen.py).
+    *axidmazero_gen.DMA_GLUE_RTL,
+    *axidmazero_gen.LITE_RTL,
     "examples/de25_nano/tb/de25_reset_release_sim.v",
     "examples/de25_nano/tb/de25_debug_sim.v",
     "examples/de25_nano/rtl/spw_de25_nano_top.v",
@@ -117,6 +129,7 @@ YOSYS_TOPS = [
     YosysTop("AXI-Lite register block", "spw_axi_lite_regs"),
     YosysTop("AXI top wrapper", "spw_axi_top"),
     YosysTop("Arty loopback engine", "spw_loopback_axi"),
+    YosysTop("Arty loopback engine with DMA", "spw_loopback_dma"),
     YosysTop("DE25-Nano loopback top", "spw_de25_nano_top"),
     YosysTop("Discovery Kit loopback top", "spw_mpfs_disco_kit_top"),
 ]
@@ -266,7 +279,7 @@ def ghdl_analyze(label: str, sources: list[str]) -> None:
 
 def yosys_check(top: YosysTop) -> None:
     print(f"\n== Verilog structural check: {top.label} ==")
-    commands = [f"read_verilog {' '.join(VERILOG_RTL_SOURCES)}"]
+    commands = [f"read_verilog {include_args()} {' '.join(VERILOG_RTL_SOURCES)}"]
     for name, value in top.chparams:
         commands.append(f"chparam -set {name} {value} {top.top}")
     commands += [
@@ -277,18 +290,25 @@ def yosys_check(top: YosysTop) -> None:
     run(["yosys", "-q", "-"], input_text="\n".join(commands) + "\n")
 
 
+def include_args() -> str:
+    """-I options for the axidmaZero headers (repo-relative, '/' separators)."""
+    return " ".join(f"-I{d.relative_to(ROOT).as_posix()}" for d in axidmazero_gen.include_dirs())
+
+
 def lint_verilog(*, skip_yosys: bool) -> None:
     require_tool("iverilog")
     if not skip_yosys:
         require_tool("yosys")
+    axidmazero_gen.generate_headers()
+    includes = include_args().split()
 
     print("== Verilog 2001 lint ==")
-    run(["iverilog", "-g2001", "-Wall", "-tnull", *VERILOG_SOURCES])
+    run(["iverilog", "-g2001", "-Wall", "-tnull", *includes, *VERILOG_SOURCES])
 
     # The sources are Verilog 2001, but users may read them into SystemVerilog
     # flows; this catches identifiers that are SystemVerilog keywords (e.g. "do").
     print("\n== SystemVerilog keyword-compatibility parse ==")
-    run(["iverilog", "-g2012", "-Wall", "-tnull", *VERILOG_SOURCES])
+    run(["iverilog", "-g2012", "-Wall", "-tnull", *includes, *VERILOG_SOURCES])
 
     if skip_yosys:
         print("\nSKIP: Verilog structural multi-driver checks (--skip-yosys)")

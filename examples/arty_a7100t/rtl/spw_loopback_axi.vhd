@@ -205,6 +205,7 @@ architecture rtl of spw_loopback_axi is
 
     signal rxfifo_empty: std_logic;
     signal rxfifo_full:  std_logic;
+    signal rxfifo_afull: std_logic;
     signal rxfifo_dout:  std_logic_vector(9 downto 0);
 
     -- AXI4 slave regs
@@ -330,6 +331,12 @@ begin
     rxfifo_empty <= '1' when rxfifo_wptr = rxfifo_rptr else '0';
     rxfifo_full  <= '1' when (rxfifo_wptr(RXFIFO_AW-1 downto 0) = rxfifo_rptr(RXFIFO_AW-1 downto 0))
                           and (rxfifo_wptr(RXFIFO_AW) /= rxfifo_rptr(RXFIFO_AW)) else '0';
+    -- s_axis_tready is registered and the FIFO write is one clock after the
+    -- handshake, so a ready decided on this clock's level can still see three
+    -- more beats land (the handshakes of the previous, this and the next
+    -- clock): stop taking beats with three entries or fewer free.
+    rxfifo_afull <= '1' when (rxfifo_wptr - rxfifo_rptr) >= to_unsigned(2**RXFIFO_AW - 2, RXFIFO_AW + 1)
+                    else '0';
     rxfifo_dout  <= rxfifo_mem(to_integer(rxfifo_rptr(RXFIFO_AW-1 downto 0)));
 
     -- ================= AXI-Lite master bring-up + status poll =================
@@ -717,7 +724,7 @@ begin
                         txcount_r <= txcount_r + 1;
                         dm_tx_pending <= '0';
                     end if;
-                    if rxfifo_full = '0' then s_axis_tready_r <= '1';
+                    if rxfifo_afull = '0' then s_axis_tready_r <= '1';
                     else s_axis_tready_r <= '0'; end if;
                     if (s_axis_tvalid = '1') and (s_axis_tready_r = '1') then
                         rxfifo_push  <= '1';

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts import axidmazero_gen  # noqa: E402
 from tests.cocotb.cocotb_runner import run_ghdl, run_icarus  # noqa: E402
 
 RTL = [
@@ -63,10 +64,12 @@ VHDL_RTL = [
 
 def test_spw_mpfs_disco_kit_verilog():
     test_dir = Path(__file__).resolve().parent
+    axidmazero_gen.generate_headers()   # the Verilog top's DMA (spw_loopback_dma)
     run_icarus(
         top="spw_mpfs_disco_kit_top",
         test_module="mpfs_disco_kit_cocotb",
-        verilog_sources=[ROOT / p for p in RTL],
+        verilog_sources=[*(ROOT / p for p in RTL), *axidmazero_gen.dma_sources()],
+        include_dirs=tuple(axidmazero_gen.include_dirs()),
         test_dir=test_dir,
         build_dir=ROOT / "build" / "cocotb" / "spw_mpfs_disco_kit_verilog",
     )

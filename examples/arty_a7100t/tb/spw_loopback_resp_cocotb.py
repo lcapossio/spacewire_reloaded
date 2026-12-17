@@ -39,6 +39,21 @@ async def wait_clocks(dut, n):
         await RisingEdge(dut.clk)
 
 
+def engine(dut):
+    """The spw_loopback_axi instance. The Verilog spw_loopback_sim_top picks
+    it in a generate branch (g_reg), or inside spw_loopback_dma (g_dma); the
+    VHDL top instantiates it directly."""
+    for path in (("g_reg", "u_engine"), ("g_dma", "u_engine", "u_engine"), ("u_engine",)):
+        obj = dut
+        try:
+            for name in path:
+                obj = getattr(obj, name)
+        except AttributeError:
+            continue
+        return obj
+    raise AttributeError("spw_loopback_axi instance not found under the sim top")
+
+
 class PoisonWatch:
     """Watches the engine's copies of the core registers every clock. The host
     cannot see a STATUS or TIMECODE_RX copy that held the poison for one poll
@@ -47,7 +62,7 @@ class PoisonWatch:
     REGS = ("spw_coreid_r", "spw_version_r", "spw_status_r", "spw_tc_rx_r")
 
     def __init__(self, dut):
-        self.eng = dut.u_engine
+        self.eng = engine(dut)
         self.seen = []
 
     async def run(self):

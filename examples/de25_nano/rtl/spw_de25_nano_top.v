@@ -9,8 +9,9 @@
  * This is the vendor-neutral, self-stimulating variant of the Arty A7-100T
  * example: a single SpaceWire link (spw_axi_top) is wired in internal loopback
  * (its transmit outputs spw_do/spw_so feed its own receive inputs
- * spw_di/spw_si), driven by the same spw_loopback_axi engine, and the link/self
- * -check status is shown on the board LEDs. The SpaceWire core and engine are
+ * spw_di/spw_si), driven by the same loopback engine with its axidmaZero DMA
+ * (spw_loopback_dma), and the link/self-check status is shown on the board
+ * LEDs. The SpaceWire core and engine are
  * the same vendor-neutral RTL used on Artix-7; the only vendor-specific piece is
  * the one-output configuration reset release, isolated in the de25_reset_release
  * wrapper, and the fpgacapZero ("fcapz") JTAG debug cores, isolated in the
@@ -130,7 +131,7 @@ module spw_de25_nano_top #(
         .TXFIFOSIZE_BITS(11),
         .AXI_ADDR_WIDTH(8),
         .CORE_ID(32'h53505752),  // "SPWR"
-        .VERSION(32'h00010002)
+        .VERSION(32'h00010100)
     ) u_spw (
         .clk(clk_sys), .rxclk(rxclk), .txclk(txclk), .rst(rst),
         .s_axi_awaddr(cs_awaddr), .s_axi_awvalid(cs_awvalid), .s_axi_awready(cs_awready),
@@ -150,11 +151,14 @@ module spw_de25_nano_top #(
     // Loopback engine (AXI4 slave to the JTAG bridge, AXI-Lite master to the
     // core, AXIS owner, self-check + host data-mover).
     // ====================================================================
-    spw_loopback_axi #(
+    // spw_loopback_dma: the engine with an axidmaZero Lite DMA as its host
+    // data path (Verilog builds; the VHDL top keeps the register data-mover).
+    spw_loopback_dma #(
         .EXAMPLE_ID(32'h5350574C),   // "SPWL"
-        .EXAMPLE_VER(32'h00010156),  // low byte 'V' = Verilog build fingerprint
+        .EXAMPLE_VER(32'h00010256),  // 1.02 = DMA build; low byte 'V' = Verilog
         .LINK_TXDIVCNT(LINK_TXDIVCNT[7:0]),
-        .SELFTEST_LEN(8'd16)
+        .SELFTEST_LEN(8'd16),
+        .CLK_HZ(SYS_CLOCK_HZ)
     ) u_engine (
         .clk(clk), .rst(rst),
         .s_axi_awaddr(ax_awaddr), .s_axi_awlen(ax_awlen), .s_axi_awsize(ax_awsize),

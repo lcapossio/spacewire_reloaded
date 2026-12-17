@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts import axidmazero_gen  # noqa: E402
 from tests.cocotb.cocotb_runner import run_ghdl, run_icarus  # noqa: E402
 
 RTL = [
@@ -76,6 +77,32 @@ AXIL_FAULTS = {
 }
 
 
+def run_dma(test_module, name):
+    """The DMA build (HOST_DMA = 1): the engine plus the axidmaZero Lite DMA."""
+    test_dir = Path(__file__).resolve().parent
+    axidmazero_gen.generate_headers()
+    run_icarus(
+        top="spw_loopback_sim_top",
+        test_module=test_module,
+        verilog_sources=[*(ROOT / p for p in RTL), *axidmazero_gen.dma_sources(),
+                         test_dir / "axil_stall_shim.v", test_dir / "spw_loopback_sim_top.v"],
+        include_dirs=tuple(axidmazero_gen.include_dirs()),
+        parameters={"HOST_DMA": 1},
+        test_dir=test_dir,
+        build_dir=ROOT / "build" / "cocotb" / name,
+    )
+
+
+def test_spw_arty_loopback_dma_verilog():
+    """The common example checks on the DMA build."""
+    run_dma("spw_loopback_cocotb", "spw_arty_loopback_dma_verilog")
+
+
+def test_spw_arty_dma_verilog():
+    """DMA-specific checks: host map, packets, backpressure, STOP/RESET, faults."""
+    run_dma("spw_loopback_dma_cocotb", "spw_arty_dma_verilog")
+
+
 def test_spw_arty_loopback_verilog():
     test_dir = Path(__file__).resolve().parent
     run_icarus(
@@ -119,17 +146,19 @@ def test_spw_arty_loopback_resp_verilog(fault):
 
 def test_spw_arty_disconnect_gap_verilog():
     test_dir = Path(__file__).resolve().parent
+    axidmazero_gen.generate_headers()   # the Verilog top's DMA (spw_loopback_dma)
     run_icarus(
         top="spw_arty_a7100t_top",
         test_module="spw_arty_disconnect_cocotb",
         verilog_sources=[
             *(ROOT / p for p in RTL),
+            *axidmazero_gen.dma_sources(),
             test_dir.parent / "rtl" / "spw_arty_a7100t_top.v",
             *(FCAPZ / "rtl" / f"{name}.v" for name in FCAPZ_XILINX7_RTL),
             FCAPZ / "sim" / "bscane2_stub.v",
             FCAPZ / "sim" / "xpm_fifo_async_stub.v",
         ],
-        include_dirs=(FCAPZ / "rtl",),
+        include_dirs=(FCAPZ / "rtl", *axidmazero_gen.include_dirs()),
         parameters={"LOOPBACK_INTERNAL": 0},
         test_dir=test_dir,
         build_dir=ROOT / "build" / "cocotb" / "spw_arty_disconnect_verilog",

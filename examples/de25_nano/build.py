@@ -36,6 +36,8 @@ ROOT = HERE.parents[1]
 TCL = HERE / "build_de25.tcl"
 # fpgacapZero (JTAG debug cores) is the submodule shared with the Arty example.
 FCAPZ_RTL = ROOT / "examples" / "arty_a7100t" / "fpgacapZero" / "rtl"
+sys.path.insert(0, str(ROOT / "scripts"))
+import axidmazero_gen  # noqa: E402  (the Verilog build's DMA headers)
 DEVICE = "A5EB013BB23BE4SR1"
 PROJECT = "spw_de25_nano_top"
 
@@ -115,6 +117,8 @@ def main() -> int:
         if not (FCAPZ_RTL / "fcapz_ela_intel.v").is_file():
             missing.append("(fpgacapZero submodule: git submodule update --init "
                            "examples/arty_a7100t/fpgacapZero)")
+        if args.hdl == "verilog":
+            missing += [str(p) for p in axidmazero_gen.lite_sources() if not p.is_file()]
         if missing:
             raise SystemExit("ERROR: missing sources:\n  " + "\n  ".join(missing))
         print(f"[build] dry run ok: {quartus_sh}; would build {args.hdl} ({args.flow}) "
@@ -128,6 +132,8 @@ def main() -> int:
         if stale.exists():
             stale.unlink()
 
+    if args.hdl == "verilog":
+        axidmazero_gen.generate_headers()
     cmd = [quartus_sh, "-t", str(TCL), args.hdl, args.device, args.flow,
            outdir_rel.as_posix(), str(args.jobs)]
     print(f"[build] {' '.join(cmd)}", flush=True)

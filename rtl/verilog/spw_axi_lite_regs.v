@@ -6,7 +6,7 @@
  * AXI4-Lite control and status registers for SpaceWire Reloaded.
  *
  * VERSION encoding: [31:16] major, [15:8] minor, [7:0] patch
- * (32'h00010002 = 1.0.2).
+ * (32'h00010100 = 1.1.0).
  */
 
 `timescale 1ns / 1ps
@@ -14,7 +14,7 @@
 module spw_axi_lite_regs #(
     parameter ADDR_WIDTH = 8,
     parameter [31:0] CORE_ID = 32'h53505752,
-    parameter [31:0] VERSION = 32'h00010002
+    parameter [31:0] VERSION = 32'h00010100
 ) (
     input  wire                  clk,
     input  wire                  rst,
