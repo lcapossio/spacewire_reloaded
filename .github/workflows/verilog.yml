@@ -118,6 +118,9 @@ jobs:
       - name: Run translated streamtest bench
         run: vvp streamtest_tb.vvp
 
+      - name: Run Verilog ECSS credit-rule benches
+        run: python3 scripts/run_credit_rule_benches.py --verilog
+
       - name: Compare VHDL and Verilog stream traces
         run: python3 scripts/compare_vhdl_verilog_traces.py
 

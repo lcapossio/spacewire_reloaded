@@ -85,7 +85,7 @@ module streamtest_trace_tb;
         end
         if (dataerror || tickerror || (loopback && linkerror)) begin
             $display("ERROR: link=%0d data=%0d tick=%0d", linkerror, dataerror, tickerror);
-            $finish;
+            $fatal;
         end
     end
 
@@ -109,7 +109,7 @@ module streamtest_trace_tb;
             end
             if (timeout == 0) begin
                 $display("ERROR: link failed to run");
-                $finish;
+                $fatal;
             end
         end
     endtask

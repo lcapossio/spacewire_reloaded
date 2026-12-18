@@ -66,6 +66,9 @@ jobs:
           ghdl -e --std=08 -fsynopsys streamtest_tb
           ghdl -r --std=08 -fsynopsys streamtest_tb --assert-level=error
 
+      - name: Run VHDL ECSS credit-rule benches
+        run: python3 scripts/run_credit_rule_benches.py --vhdl
+
       - name: Synthesize generic VHDL stream core
         run: |
           ghdl --clean
