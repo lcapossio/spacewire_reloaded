@@ -1,8 +1,7 @@
 /*
+ * SPDX-License-Identifier: LGPL-2.1-or-later
  * Original author: Mohamed Ghonim (Portland State University), 2026,
  * shared in GitHub issue #7 as a reproduction testbench.
- * Licence: the original author's terms, "use and adapt them freely"
- * (issue #7), not the core's LGPL-2.1-or-later.
  * Adapted by: Leonardo Capossio - bard0 design - hello@bard0.com, 2026
  *
  * Self-checking bench: no credit error is reported through the Verilog
