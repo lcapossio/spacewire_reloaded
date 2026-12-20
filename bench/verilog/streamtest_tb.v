@@ -80,7 +80,7 @@ module streamtest_tb;
         end
         if (dataerror || tickerror || (loopback && linkerror)) begin
             $display("ERROR: streamtest error link=%b data=%b tick=%b", linkerror, dataerror, tickerror);
-            $finish;
+            $fatal;
         end
     end
 
@@ -94,7 +94,7 @@ module streamtest_tb;
             end
             if (timeout == 0) begin
                 $display("ERROR: streamtest link failed to run");
-                $finish;
+                $fatal;
             end
         end
     endtask
@@ -115,7 +115,7 @@ module streamtest_tb;
         repeat (40000) @(posedge clk);
         if (nreceived < 16) begin
             $display("ERROR: too few streamtest characters received: %0d", nreceived);
-            $finish;
+            $fatal;
         end
         txdivcnt = 8'd2;
         repeat (5000) @(posedge clk);
