@@ -17,7 +17,10 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts import axidmazero_gen  # noqa: E402
+# By file location, not as a package: an installed package named "scripts"
+# must not shadow the repo's.
+sys.path.insert(0, str(ROOT / "scripts"))
+import axidmazero_gen  # noqa: E402
 from tests.cocotb.cocotb_runner import run_ghdl, run_icarus  # noqa: E402
 
 RTL = [

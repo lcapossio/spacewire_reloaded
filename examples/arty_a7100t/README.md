@@ -83,7 +83,7 @@ All four lit = link up and loopback self-check passed. `btn[0]` resets the desig
 | `build.py` | Vivado build launcher (`--hdl verilog|vhdl`) |
 | `build_arty.tcl` / `build_arty_vhdl.tcl` | Vivado batch scripts |
 | `arty_a7100t.cfg` | OpenOCD config for the onboard USB-JTAG |
-| `host_loopback_test.py` | fcapz host verification (`--stress` soak, `--inject`/`--loadfault` faults, `--timecode`, `--eep`) |
+| `host_loopback_test.py` | fcapz host verification (`--stress` soak, `--inject`/`--loadfault` faults, `--timecode`, `--eep`, `--dmarecover` on DMA builds) |
 | `ela_capture_demo.py` | fcapz ELA waveform capture of the live SpaceWire D/S lines |
 | `tb/` | cocotb functional sim (engine + core, internal loopback) |
 | `fpgacapZero/` | fpgacapZero debug-core RTL (git submodule) |
@@ -154,11 +154,76 @@ A packet is a buffer of payload bytes plus one marker byte:
 
 Bring each channel up with `CMD` = 1 (CONFIGURE) then 2 (ENABLE), and poll
 `STATUS[11]` (`DONE_VALID`). The self-check still runs from the engine
-(`CTRL[0]` = 1) and the DMA only sees the stream while `CTRL[0]` is 0.
+(`CTRL[0]` = 1) and owns the link while it runs; the DMA moves new data only
+while `CTRL[0]` is 0. Two things still reach the DMA during the self-check,
+so keep a posted RX buffer owned until it completes: the head of a packet
+left in the engine RX FIFO, closed with an EEP, and the rest of a cut TX
+packet, which is taken from the stream and dropped.
 `host_loopback_test.py` reads `EXAMPLE_CAPS` and drives whichever data path
 the bitstream has; see `tb/spw_dma_host.py` for the full sequence (STOP,
 RESET and fault recovery) and the axidmaZero `docs/abi_lite.md` for the
 register reference.
+
+Changing `CTRL[0]`, or a soft reset (`CTRL[2]`), cuts the streams at once,
+without waiting for a packet boundary (an RX buffer might never be posted).
+A packet the cut leaves open is closed with an EEP, so the DMA never sees two
+packets joined:
+
+- **RX:** the head already in the engine's RX FIFO is delivered to the
+  DMA with an EEP (`STATUS.BAD`). When the DMA takes the streams back while
+  the self-check is in the middle of receiving a packet, the rest of that
+  packet is dropped through its end.
+- **TX:** the rest of a DMA TX packet is taken from the stream and dropped,
+  so the transfer completes. A packet left open in the core is closed with
+  an EEP before the self-check or the DMA transmits again. A DMA packet
+  waiting for the stream when the DMA takes it back goes out whole.
+- **Soft reset:** the core reset loses what the core FIFOs held, and the
+  engine drops what the core offers while its reset is in progress
+  (including the beat the core's RX bridge keeps across the reset). The beat
+  in the engine's TX holding register is discarded. A beat already offered
+  to the core stays offered, since an AXI-Stream beat is never withdrawn:
+  the released core takes it, and bring-up then resets the core once more,
+  before the link restarts, so that beat is never sent.
+
+The first clock after a `CTRL[0]` change moves nothing for the new owner.
+Characters still on the wire reach whoever owns the stream next: the
+self-check flushes them, and the DMA can receive a self-test packet that was
+already in flight as a whole packet (16 bytes and EOP).
+
+Two limits remain. A START while `CTRL[0]` stays set restarts the run
+without closing the packet on the wire. The checker flushes it, but a
+receiver sees one 22-byte packet (6 old bytes and 16 new), because the
+closing EEP is armed only by an owner change or a soft reset. The second
+core reset after a soft reset waits for the core to take the beat it was
+offered. A core that answered the release write with an error and stayed in
+reset would hold that wait, and every later soft reset, forever. The bundled
+core always answers `OKAY` and applies the write, so this cannot happen in
+the example.
+
+The host script's DMA bring-up (`dma_init`) recovers whatever an earlier run
+left behind. RX restarts first, because its STOP does not wait for the
+stream; a buffer still posted (RX `RUNNING` or `STOPPING` with `BUSY` set) is
+stopped first, and a packet that completes into it counts as stale. TX then restarts while a scratch RX buffer stays posted: a TX STOP
+waits for the packet in flight, and that packet can only leave once RX
+drains the link. Stale packets are drained until the RX side is idle, and the
+scratch buffer is cancelled with a STOP; a packet that completed into it
+before the STOP took effect is still counted. The cancel counts only if no
+packet completed into the buffer, and afterwards no character reaches the
+engine RX FIFO, the FIFO is empty and no packet tail is being discarded;
+otherwise the drain runs again. A STOP that ends in FAULT is recovered like
+any other fault. `dma_init` returns the number of stale packets it drained;
+a result the caller already holds is not counted. `--dmarecover` checks this
+on hardware with a DMA TX packet stalled behind a full link. It also checks
+the cuts by a self-check switch and by a soft reset: the cut packet's head
+arrives with an EEP, then nothing else. The head must be exactly the bytes
+the engine RX FIFO took during the stall (the RXCOUNT gain). A stall
+counts only while the TX channel is `RUNNING` with `BUSY` set.
+
+On the register builds the host round trip first reads `RXDATA` until it
+has been empty for five polls. A check that runs without reprogramming can
+otherwise find the tail of a self-test packet cut by the switch to the
+data-mover. The second round trip of `--eep` fails if it finds anything
+there, since that would be a duplicate of the first.
 
 ## Build
 
@@ -170,8 +235,8 @@ git submodule update --init examples/arty_a7100t/fpgacapZero third_party/axidmaZ
 ```
 
 The Verilog builds generate the axidmaZero ABI header into
-`build/axidmazero_gen/` before Vivado runs (Python 3 only, no extra
-packages).
+`build/axidmazero_gen/` before Vivado runs (Python 3.11 or newer, for
+`tomllib`; no extra packages).
 
 Then build a bitstream (Vivado must be on `PATH`, or pass `--vivado`):
 
@@ -317,6 +382,11 @@ python examples/arty_a7100t/host_loopback_test.py --eep
 # flowing, confirm the link error is detected, then confirm clean operation
 # resumes after recovery (the bring-up core-reset flush realigns the self-check).
 python examples/arty_a7100t/host_loopback_test.py --loadfault
+
+# DMA builds: a DMA TX packet stalled behind a full link (no RX buffer posted)
+# is recovered by the host bring-up, and cut cleanly by a self-check switch
+# and by a soft reset (see Host DMA above).
+python examples/arty_a7100t/host_loopback_test.py --dmarecover
 ```
 
 ### ELA waveform capture
@@ -388,25 +458,34 @@ looped back 3,502,190 (generic Verilog), 3,498,892 (generic VHDL), 34,982,247
 restart with the RX channel left posted (state `RUNNING`, `BUSY` set) was also
 checked on the generic Verilog build: the host's DMA bring-up stopped and
 reset the channel and the next round trip (7 bytes + EEP) passed.
+On 2026-12-21, after the cut fixes (Verilog builds rebuilt, VHDL builds as
+on 2026-12-20, fcapz host from the submodule), all four builds passed basic,
+`--inject`, `--timecode`, `--eep`, `--loadfault`, `--stress 20`, `--stress 60`
+and the ELA capture again (32/32), and both Verilog builds passed
+`--dmarecover`. In each, the self-test cut and the soft-reset cut delivered a
+62-byte head, exactly the 62 bytes the engine RX FIFO held, closed with an
+EEP, and nothing else followed. The table shows the 2026-12-21 stress counts.
 
 | Check | generic Verilog (10 Mbit/s) | generic VHDL (10 Mbit/s) | fast Verilog (100 Mbit/s) | fast VHDL (100 Mbit/s) |
 | --- | --- | --- | --- | --- |
 | basic (IDs, self-check, data mover, EIO) | PASS, TX=RX=68, ERR=0 | PASS, TX=RX=68, ERR=0 | PASS, TX=RX=68, ERR=0 | PASS, TX=RX=68, ERR=0 |
 | `--inject` (self-check re-runs with ERR=0 after each recovery), `--timecode`, `--eep`, `--loadfault` | PASS | PASS | PASS | PASS |
-| stress after loadfault, 20 s | 1,170,499 packets, ERR=0 | 1,169,037 packets, ERR=0 | 11,671,811 packets, ERR=0 | 11,681,293 packets, ERR=0 |
-| `--stress 60` | 3,501,487 packets, 59.5M chars, ERR=0 (~0.99 MChar/s) | 3,499,282 packets, 59.5M chars, ERR=0 | 34,960,310 packets, 594M chars, ERR=0 (~9.9 MChar/s) | 34,962,124 packets, 594M chars, ERR=0 (~9.9 MChar/s) |
-| `ela_capture_demo.py` | PASS (D/S toggling, loopback holds) | PASS (2026-11-02) | PASS (2026-11-02) | PASS (2026-11-02) |
+| stress after loadfault, 20 s | 1,169,898 packets, ERR=0 | 1,168,301 packets, ERR=0 | 11,693,883 packets, ERR=0 | 11,687,325 packets, ERR=0 |
+| `--stress 60` | 3,493,921 packets, 59.4M chars, ERR=0 (~0.99 MChar/s) | 3,495,368 packets, 59.4M chars, ERR=0 | 34,975,046 packets, 595M chars, ERR=0 (~9.9 MChar/s) | 34,973,825 packets, 595M chars, ERR=0 (~9.9 MChar/s) |
+| `ela_capture_demo.py` | PASS (D/S toggling, loopback holds) | PASS | PASS | PASS |
+| `--dmarecover` (DMA builds) | PASS, cut heads 62 bytes + EEP | - | PASS, cut heads 62 bytes + EEP | - |
 
 ## FPGA resource usage and timing
 
 Whole design (SpaceWire core + loopback engine + fpgacapZero debug cores: 2 ELA,
 2 EIO, EJTAG-AXI bridge) on `xc7a100tcsg324-1` (Artix-7), Vivado 2025.2, default
 implementation strategy, fpgacapZero main (`211d70a`). All four builds use
-core version 1.1.0 and were built on 2026-12-20; the Verilog
+core version 1.1.0; the VHDL builds were built on 2026-12-20 and the Verilog
+builds on 2026-12-21. The Verilog
 builds include the host DMA (axidmaZero `a00fd92`: Lite, direct tier,
 `MAX_BURST` 16, plus the 8 KiB buffer RAM and the host bus), the VHDL builds
 the `TXDATA`/`RXDATA` data-mover. Post-route, all timing constraints met. The
-DMA adds about 1,350 LUTs, 1,350 registers and 2.5 BRAM tiles (the buffer RAM
+DMA adds about 1,400 LUTs, 1,370 registers and 2.5 BRAM tiles (the buffer RAM
 is four RAMB18, one per byte lane) to the Verilog builds compared with their
 2026-12-14 register builds (core version 1.0.2). In the
 November 2026 builds, moving from fpgacapZero `44d1059` to `211d70a` added
@@ -416,8 +495,8 @@ burst readout and reset hardening).
 
 | Build | HDL | Clocks | LUTs | Registers | BRAM | BUFG | MMCM | Setup WNS | Link rate |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| generic | Verilog (DMA) | clk 100 MHz | 5787 (9.1%) | 6495 (5.1%) | 6.5 | 3 | 0 | +1.946 ns | ~10 Mbit/s |
-| fast | Verilog (DMA) | clk 100, rxclk 150, txclk 100 MHz | 5878 (9.3%) | 6667 (5.3%) | 6.5 | 6 | 1 | +1.430 ns | 100 Mbit/s |
+| generic | Verilog (DMA) | clk 100 MHz | 5840 (9.2%) | 6511 (5.1%) | 6.5 | 3 | 0 | +1.318 ns | ~10 Mbit/s |
+| fast | Verilog (DMA) | clk 100, rxclk 150, txclk 100 MHz | 5929 (9.4%) | 6682 (5.3%) | 6.5 | 6 | 1 | +1.119 ns | 100 Mbit/s |
 | generic | VHDL | clk 100 MHz | 4535 (7.2%) | 5162 (4.1%) | 4 | 3 | 0 | +2.672 ns | ~10 Mbit/s |
 | fast | VHDL | clk 100, rxclk 150, txclk 100 MHz | 4623 (7.3%) | 5335 (4.2%) | 4 | 6 | 1 | +1.210 ns | 100 Mbit/s |
 

@@ -58,6 +58,10 @@ def generate_headers() -> Path:
     so a compile needs both this directory and SUBMODULE/rtl on the include
     path (see include_dirs()).
     """
+    if sys.version_info < (3, 11):
+        raise SystemExit(
+            "ERROR: the axidmaZero headers need Python 3.11+ (its gen_abi.py reads "
+            f"TOML with tomllib); this is Python {sys.version.split()[0]}")
     gen = SUBMODULE / "scripts" / "gen_abi.py"
     if not gen.is_file():
         raise SystemExit(

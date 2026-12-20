@@ -254,6 +254,7 @@ python examples/mpfs_disco_kit/host_loopback_test.py --inject     # transmit-sid
 python examples/mpfs_disco_kit/host_loopback_test.py --timecode   # TimeCode loopback
 python examples/mpfs_disco_kit/host_loopback_test.py --eep        # EEP vs EOP round-trip
 python examples/mpfs_disco_kit/host_loopback_test.py --loadfault  # fault under load + clean recovery
+python examples/mpfs_disco_kit/host_loopback_test.py --dmarecover # Verilog (DMA) build: stalled-TX recovery, packet cuts
 python examples/mpfs_disco_kit/host_loopback_test.py --stress 60  # back-to-back PRBS soak
 python examples/mpfs_disco_kit/ela_capture_demo.py                # ELA capture of the D/S lines -> VCD
 ```
@@ -273,11 +274,12 @@ DE25-Nano):
 Full design (`spw_axi_top`, the loopback engine, the fcapz debug cores and
 the reset logic, with I/O), Libero SoC 2025.2 (Synplify Pro synthesis),
 `MPFS095T-1FCSG325E` (speed grade -1, core voltage 1.0 V, extended
-temperature range), built on 2026-12-20 from core version 1.1.0 with
+temperature range), built from core version 1.1.0 (VHDL on 2026-12-20,
+Verilog on 2026-12-21) with
 fpgacapZero main (`211d70a`). The Verilog build carries the host DMA
 (axidmaZero `a00fd92` Lite, the 8 KiB buffer RAM and the host bus); the VHDL
 build keeps the `TXDATA`/`RXDATA` data-mover. Against the 2026-12-14 register
-build (core version 1.0.2), the DMA adds about 2,540 4LUTs, 1,570 DFFs, 2 uSRAM
+build (core version 1.0.2), the DMA adds about 2,620 4LUTs, 1,590 DFFs, 2 uSRAM
 and 5 LSRAM (4 of them the buffer RAM).
 `clk` is constrained at 50 MHz and JTAG TCK at 6 MHz; the design is fully
 constrained (the TCK/`clk` crossings are bounded, see below). Slack is the
@@ -288,7 +290,7 @@ register-to-register setup slack (`1 / (20 ns - slack)`, slowest corner).
 
 | Source | 4LUT | DFF | uSRAM | LSRAM | Math | Globals | `clk` setup / hold slack @ 50 MHz | TCK setup / hold slack @ 6 MHz | `clk` Fmax |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog (DMA) | 7,481 / 93,516 | 5,265 | 17 | 10 | 0 | 2 | +13.107 / +0.041 ns | +13.673 / +0.075 ns | 187 MHz |
+| Verilog (DMA) | 7,565 / 93,516 | 5,280 | 17 | 10 | 0 | 2 | +13.116 / +0.036 ns | +13.832 / +0.072 ns | 178 MHz |
 | VHDL | 4,958 / 93,516 | 3,686 | 15 | 5 | 0 | 2 | +12.826 / +0.067 ns | +13.858 / +0.072 ns | 200 MHz |
 
 Per block (from Libero's hierarchical resource report, LUT and DFF include
@@ -297,10 +299,10 @@ the RAM interface logic):
 | Block | Verilog 4LUT / DFF / uSRAM / LSRAM | VHDL 4LUT / DFF / uSRAM / LSRAM |
 | --- | ---: | ---: |
 | `u_spw` (`spw_axi_top`, generic configuration) | 556 / 337 / 0 / 2 | 575 / 337 / 0 / 2 |
-| `u_engine` (Verilog `spw_loopback_dma`, VHDL `spw_loopback_axi`) | 3,523 / 2,162 / 4 / 5 | 949 / 558 / 1 / 0 |
-| of which `spw_loopback_axi` | 966 / 615 / 1 / 0 | 949 / 558 / 1 / 0 |
-| of which axidmaZero Lite (`axidmaz_lite_core`) | 1,955 / 1,107 / 3 / 1 | - |
-| of which buffer RAM, its AXI port and the host bus | 602 / 440 / 0 / 4 | - |
+| `u_engine` (Verilog `spw_loopback_dma`, VHDL `spw_loopback_axi`) | 3,607 / 2,177 / 4 / 5 | 949 / 558 / 1 / 0 |
+| of which `spw_loopback_axi` | 1,038 / 629 / 1 / 0 | 949 / 558 / 1 / 0 |
+| of which axidmaZero Lite (`axidmaz_lite_core`) | 1,956 / 1,107 / 3 / 1 | - |
+| of which buffer RAM, its AXI port and the host bus | 613 / 441 / 0 / 4 | - |
 | `u_debug` (fcapz ELA, EIO, EJTAG-AXI, `UJTAG` decode) | 3,389 / 2,756 / 13 / 3 | 3,425 / 2,781 / 14 / 3 |
 | top-level reset and I/O (plus the `INIT` block) | 13 / 10 / 0 / 0 | 9 / 10 / 0 / 0 |
 
@@ -331,8 +333,8 @@ main (`211d70a`, cores and host installed from the submodule) and Libero SoC
 --program-only`); `ela_capture_demo.py` runs straight after the soak, without
 reprogramming. The Verilog and VHDL builds gave the same results: all 14 runs
 passed (7 per build). On 2026-12-13 (core version 1.0.1, PR #8), on
-2026-12-14 and on 2026-12-20 the builds passed all seven checks again per HDL
-(14/14 each day). On 2026-12-14, with core version 1.0.2, the basic check read
+2026-12-14, on 2026-12-20 and on 2026-12-21 the builds passed all seven checks
+again per HDL (14/14 each day). On 2026-12-14, with core version 1.0.2, the basic check read
 the core `VERSION` back over AXI-Lite as `0x00010002` (1.0.2) in both HDLs,
 and the 60-second soaks looped back 3,482,186 (Verilog) and 3,482,191 (VHDL)
 packets, about 59.2M characters each, with 0 errors. On 2026-12-20, with the
@@ -342,7 +344,14 @@ version `0x00010256`, found axidmaZero (`AXDZ`) and looped a 5-byte and a
 256-byte packet through the DMA and the buffer RAM; the VHDL build read
 `0x00010148` and used the `TXDATA`/`RXDATA` data-mover. The 60-second soaks
 looped back 3,482,220 (Verilog) and 3,482,201 (VHDL) packets, about 59.2M
-characters each, with 0 errors. The table lists the 2026-11-09 measurements.
+characters each, with 0 errors. On 2026-12-21 (Verilog rebuilt, VHDL as on
+2026-12-20; each build programmed once, the later checks with
+`--no-program`, fcapz host from the submodule) the soaks looped back 3,482,153 (Verilog) and 3,482,175 (VHDL)
+packets with 0 errors. The Verilog build also passed `--dmarecover`: the DMA
+bring-up discarded 124 stale packets, and the self-test and soft-reset cuts
+each delivered a 62-byte head, exactly the 62 bytes the engine RX FIFO held,
+closed with an EEP, and nothing else. The table lists the 2026-11-09
+measurements.
 
 | Check | Result |
 | --- | --- |

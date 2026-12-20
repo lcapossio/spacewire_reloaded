@@ -74,6 +74,11 @@ def main() -> int:
         )
 
     if args.hdl == "verilog":
+        missing = [str(p) for p in axidmazero_gen.lite_sources() if not p.is_file()]
+        if missing:
+            raise SystemExit(
+                "ERROR: axidmaZero submodule missing (" + ", ".join(missing) + ").\n"
+                "Run: git submodule update --init third_party/axidmaZero")
         axidmazero_gen.generate_headers()
     vivado = find_vivado(args.vivado)
     log_dir = Path(args.log_dir)

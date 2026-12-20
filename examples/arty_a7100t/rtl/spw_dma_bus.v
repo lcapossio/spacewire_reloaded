@@ -16,7 +16,9 @@
  *   anything else              DECERR (reads return 0, writes are dropped)
  *
  * One transaction (a read or a write burst) at a time, as the bridge
- * issues them; a pending read goes before a pending write. Bursts are INCR
+ * issues them; a pending read goes before a pending write. Once an engine
+ * write's last W beat is taken, the next W beat (AXI lets a host offer it
+ * before its AW) is not passed to the engine: it waits for its own write. Bursts are INCR
  * with 4-byte beats; a RAM burst that runs past the memory answers DECERR
  * for the beats outside it. Synchronous active-high reset.
  */
@@ -166,6 +168,7 @@ module spw_dma_bus #(
     reg [1:0]  wresp;       // worst write response of the local burst
     reg        eng_ar_done; // engine pass-through: AR / AW already taken
     reg        eng_aw_done;
+    reg        eng_w_done;  // engine pass-through: last W beat already taken
 
     // Engine pass-through, combinational while the state owns the engine.
     always @(*) begin
@@ -180,7 +183,7 @@ module spw_dma_bus #(
         end
         if (state == S_ENG_WR) begin
             m_eng_awvalid = s_axi_awvalid && !eng_aw_done;
-            m_eng_wvalid  = s_axi_wvalid;
+            m_eng_wvalid  = s_axi_wvalid && !eng_w_done;
             m_eng_bready  = s_axi_bready;
         end
     end
@@ -211,7 +214,7 @@ module spw_dma_bus #(
         end
         if (state == S_ENG_WR) begin
             s_axi_awready = m_eng_awready && !eng_aw_done;
-            s_axi_wready  = m_eng_wready;
+            s_axi_wready  = m_eng_wready && !eng_w_done;
             s_axi_bvalid  = m_eng_bvalid;
             s_axi_bresp   = m_eng_bresp;
         end
@@ -226,6 +229,7 @@ module spw_dma_bus #(
             wresp         <= RESP_OKAY;
             eng_ar_done   <= 1'b0;
             eng_aw_done   <= 1'b0;
+            eng_w_done    <= 1'b0;
             l_arready     <= 1'b0;
             l_awready     <= 1'b0;
             l_wready      <= 1'b0;
@@ -259,6 +263,7 @@ module spw_dma_bus #(
                 S_IDLE: begin
                     eng_ar_done <= 1'b0;
                     eng_aw_done <= 1'b0;
+                    eng_w_done  <= 1'b0;
                     if (s_axi_arvalid) begin
                         tgt <= target(s_axi_araddr);
                         if (target(s_axi_araddr) == T_ENG) begin
@@ -294,6 +299,8 @@ module spw_dma_bus #(
                 S_ENG_WR: begin
                     if (s_axi_awvalid && s_axi_awready)
                         eng_aw_done <= 1'b1;
+                    if (s_axi_wvalid && s_axi_wready && s_axi_wlast)
+                        eng_w_done <= 1'b1;
                     if (s_axi_bvalid && s_axi_bready)
                         state <= S_IDLE;
                 end

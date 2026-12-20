@@ -14,9 +14,16 @@ LEN.TLAST_TUSER picks EEP over EOP), and a received packet lands as its
 payload plus the marker byte (0x00 EOP, 0x01 EEP, STATUS.BAD set for EEP).
 """
 
-from cocotb.triggers import ReadOnly, RisingEdge
+import importlib.util
+import time
+import types
+from pathlib import Path
 
-from spw_loopback_cocotb import axi_read, axi_write
+import cocotb
+from cocotb.task import resume
+from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer
+
+from spw_loopback_cocotb import TXCOUNT, axi_read, axi_write
 
 EXAMPLE_CAPS   = 0x40
 CAPS_HOST_DMA  = 1 << 0
@@ -208,9 +215,9 @@ async def dma_wait(dut, ch, timeout=20000):
     raise TimeoutError(f"DMA channel {ch:#x} never completed (STATUS={st:#010x})")
 
 
-async def dma_rx_result(dut, addr=RX_BUF):
+async def dma_rx_result(dut, addr=RX_BUF, timeout=20000):
     """Wait for the RX transfer; return (bytes written, STATUS)."""
-    st = await dma_wait(dut, DMA_RX)
+    st = await dma_wait(dut, DMA_RX, timeout)
     n = (await axi_read(dut, DMA_RX + CH_RESULT)) & 0xFFFF
     return await mem_read(dut, addr, n), st
 
@@ -228,3 +235,101 @@ async def dma_roundtrip(dut, payload, eep=False):
 
 async def has_dma(dut):
     return bool((await axi_read(dut, EXAMPLE_CAPS)) & CAPS_HOST_DMA)
+
+
+async def hold_monitor(dut, name, valid, ready, payload):
+    """AXI / AXI-Stream rule on one channel: once VALID is high without READY,
+    VALID stays high and the payload stable until the handshake. A violation
+    raises, which fails the running test."""
+    pending = None
+    while True:
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        if str(dut.rst.value) != "0":
+            pending = None
+            continue
+        v = str(valid.value) == "1"
+        beat = tuple(str(s.value) for s in payload)
+        if pending is not None:
+            assert v, f"{name}: VALID withdrawn before its handshake (payload {pending})"
+            assert beat == pending, f"{name}: payload changed while stalled {pending} -> {beat}"
+        pending = beat if v and str(ready.value) != "1" else None
+
+
+def start_dma_monitors(dut):
+    """Hold monitors on the DMA build's internal channels the engine or the
+    bus router drives: the RX stream to the DMA, and the engine's AXI4 slave
+    port behind the router (AW, W, AR)."""
+    top = dut.g_dma.u_engine
+    bus = top.u_bus
+    chans = [
+        ("engine -> DMA RX stream", top.drx_tvalid, top.drx_tready,
+         (top.drx_tdata, top.drx_tlast, top.drx_tuser)),
+        ("router -> engine AW", bus.m_eng_awvalid, bus.m_eng_awready,
+         (bus.m_eng_awaddr, bus.m_eng_awlen)),
+        ("router -> engine W", bus.m_eng_wvalid, bus.m_eng_wready,
+         (bus.m_eng_wdata, bus.m_eng_wstrb, bus.m_eng_wlast)),
+        ("router -> engine AR", bus.m_eng_arvalid, bus.m_eng_arready,
+         (bus.m_eng_araddr, bus.m_eng_arlen)),
+    ]
+    for name, valid, ready, payload in chans:
+        cocotb.start_soon(hold_monitor(dut, name, valid, ready, payload))
+
+
+async def stall_tx(dut, size=1500, count=4, sizes=None):
+    """With no RX buffer posted, submit TX packets of size payload bytes (or
+    of the sizes listed), one after the other, until one stalls in the middle
+    of the stream because the link FIFOs are full (the core TX and RX FIFOs
+    and the engine RX FIFO hold about 4,160 characters). Returns the payloads
+    submitted; the last one is the stalled packet, the first one heads the
+    engine RX FIFO."""
+    payloads = []
+    sizes = list(sizes) if sizes is not None else [size] * count
+    count = len(sizes)
+    for k, size in enumerate(sizes):
+        payload = [(31 * k + 3 * i + 1) & 0xFF for i in range(size)]
+        payloads.append(payload)
+        await dma_tx(dut, payload)
+        last = None
+        while True:                              # the engine's TXCOUNT shows progress
+            await ClockCycles(dut.clk, 5000)     # about 50 character times
+            st = await axi_read(dut, DMA_TX + CH_STATUS)
+            if st & ST_DONE_VALID:
+                break
+            txc = await axi_read(dut, TXCOUNT)
+            if txc == last:
+                assert st & ST_STATE == S_RUNNING and st & ST_BUSY, (
+                    f"stalled TX not RUNNING and BUSY: {st:#x}")
+                return payloads
+            last = txc
+    raise AssertionError(f"TX packets of {sizes} bytes never stalled")
+
+
+HOST_SCRIPT = Path(__file__).resolve().parent.parent / "host_loopback_test.py"
+# host_loopback_test.py sleeps (milliseconds on the JTAG hardware) run 100 times
+# shorter in simulation time; its poll counts then still cover a 2 KiB packet.
+HOST_SLEEP_SCALE = 0.01
+
+
+def load_host_script(dut):
+    """The hardware host script (host_loopback_test.py), its AXI accesses and
+    sleeps redirected to the simulation. Returns (module, bus): call the
+    module's functions with bus as their axi argument, from a thread started
+    by cocotb.task.bridge, e.g. await bridge(host.dma_init)(bus)."""
+    spec = importlib.util.spec_from_file_location("host_loopback_test_sim", HOST_SCRIPT)
+    host = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(host)
+
+    async def sim_sleep(seconds):
+        await Timer(max(1, round(seconds * HOST_SLEEP_SCALE * 1e9)), unit="ns")
+
+    async def read(addr):
+        return await axi_read(dut, addr)
+
+    async def write(addr, data):
+        await axi_write(dut, addr, data)
+
+    host.time = types.SimpleNamespace(sleep=resume(sim_sleep), time=time.time,
+                                      monotonic=time.monotonic)
+    bus = types.SimpleNamespace(axi_read=resume(read), axi_write=resume(write))
+    return host, bus

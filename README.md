@@ -133,7 +133,7 @@ The AXI-Lite control/status block uses 32-bit little-endian registers in a 64-by
 
 ## Building and Testing
 
-Fetch the submodules and install the Python regression dependencies:
+Fetch the submodules and install the Python regression dependencies (Python 3.11 or newer: the axidmaZero header generation used by the Verilog examples' lint, simulation and builds reads TOML with `tomllib`):
 
 ```sh
 git submodule update --init --recursive
@@ -280,22 +280,22 @@ The core is small — a few hundred LUTs/FFs and one block-RAM tile (the two RAM
 
 ### Quartus place-and-route (Agilex 5, full DE25-Nano design)
 
-The complete DE25-Nano example (`spw_axi_top` in the generic configuration, the loopback engine, the fpgacapZero ELA/EIO/EJTAG-AXI debug cores and the reset logic, with I/O) was compiled on 2026-12-20 with Quartus Prime Pro 26.1 for `A5EB013BB23BE4SR1` (timing models Preliminary; core version 1.1.0). The Verilog build includes the host DMA (axidmaZero Lite, an 8 KiB buffer RAM and the host bus, about 1,150 ALMs and 6 M20K more than the 2026-12-14 register build); the VHDL build keeps the register data-mover. `clk` is constrained at 50 MHz and JTAG TCK at 24 MHz; the design is fully constrained. Slack is the worst case over all timing corners; Fmax is the Quartus restricted Fmax of the slowest corner. The `spw_axi_top` share is taken from the fitter's per-entity table (ALMs needed, dedicated logic registers, M20K blocks).
+The complete DE25-Nano example (`spw_axi_top` in the generic configuration, the loopback engine, the fpgacapZero ELA/EIO/EJTAG-AXI debug cores and the reset logic, with I/O) was compiled on 2026-12-20 (VHDL) and 2026-12-21 (Verilog) with Quartus Prime Pro 26.1 for `A5EB013BB23BE4SR1` (timing models Preliminary; core version 1.1.0). The Verilog build includes the host DMA (axidmaZero Lite, an 8 KiB buffer RAM and the host bus, about 1,180 ALMs and 6 M20K more than the 2026-12-14 register build); the VHDL build keeps the register data-mover. `clk` is constrained at 50 MHz and JTAG TCK at 24 MHz; the design is fully constrained. Slack is the worst case over all timing corners; Fmax is the Quartus restricted Fmax of the slowest corner. The `spw_axi_top` share is taken from the fitter's per-entity table (ALMs needed, dedicated logic registers, M20K blocks).
 
 | Source | Whole design ALMs | Registers | RAM blocks (bits) | DSP | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (ALMs / registers / M20K) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog (DMA) | 4,751 / 46,800 | 7,768 | 11 (168,960) | 0 | +13.585 / +0.029 ns | 156 MHz | 224 / 343 / 2 |
+| Verilog (DMA) | 4,785 / 46,800 | 7,816 | 11 (168,960) | 0 | +13.296 / +0.048 ns | 149 MHz | 227 / 354 / 2 |
 | VHDL | 3,569 / 46,800 | 6,153 | 5 (86,016) | 0 | +14.838 / +0.032 ns | 194 MHz | 226 / 338 / 2 |
 
-Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 225 ALMs plus its two FIFO RAMs. The worst `clk` path is outside the SpaceWire core: the example engine's register-read mux in the Verilog build, and a path from the reset synchronizer into the debug core's EJTAG-AXI burst FIFO in the VHDL build. Quartus only works to the 50 MHz requirement, so Fmax varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
+Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 225 ALMs plus its two FIFO RAMs. The worst `clk` path is outside the SpaceWire core: in both builds it runs from the reset synchronizer into a burst FIFO of the debug core's EJTAG-AXI bridge. Quartus only works to the 50 MHz requirement, so Fmax varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
 
 ### Libero place-and-route (PolarFire SoC, full Discovery Kit design)
 
-The complete Discovery Kit example (`spw_axi_top` in the generic configuration, the loopback engine, the fpgacapZero ELA/EIO/EJTAG-AXI debug cores and the reset logic, with I/O) was built on 2026-12-20 with Libero SoC 2025.2 (Synplify Pro) for `MPFS095T-1FCSG325E` (-1, 1.0 V core; core version 1.1.0). The Verilog build includes the host DMA (about 2,540 4LUTs, 1,570 DFFs and 5 LSRAM more than the 2026-12-14 register build); the VHDL build keeps the register data-mover. `clk` is constrained at 50 MHz and JTAG TCK at 6 MHz; the design is fully constrained, with the TCK/`clk` crossings bounded to 16 ns. Slack is the worst case over SmartTime's three timing corners; Fmax is computed from the worst `clk` register-to-register setup slack of the slowest corner.
+The complete Discovery Kit example (`spw_axi_top` in the generic configuration, the loopback engine, the fpgacapZero ELA/EIO/EJTAG-AXI debug cores and the reset logic, with I/O) was built on 2026-12-20 (VHDL) and 2026-12-21 (Verilog) with Libero SoC 2025.2 (Synplify Pro) for `MPFS095T-1FCSG325E` (-1, 1.0 V core; core version 1.1.0). The Verilog build includes the host DMA (about 2,620 4LUTs, 1,590 DFFs and 5 LSRAM more than the 2026-12-14 register build); the VHDL build keeps the register data-mover. `clk` is constrained at 50 MHz and JTAG TCK at 6 MHz; the design is fully constrained, with the TCK/`clk` crossings bounded to 16 ns. Slack is the worst case over SmartTime's three timing corners; Fmax is computed from the worst `clk` register-to-register setup slack of the slowest corner.
 
 | Source | Whole design 4LUT | DFF | uSRAM / LSRAM | Math | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (4LUT / DFF / LSRAM) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog (DMA) | 7,481 / 93,516 | 5,265 | 17 / 10 | 0 | +13.107 / +0.041 ns | 187 MHz | 556 / 337 / 2 |
+| Verilog (DMA) | 7,565 / 93,516 | 5,280 | 17 / 10 | 0 | +13.116 / +0.036 ns | 178 MHz | 556 / 337 / 2 |
 | VHDL | 4,958 / 93,516 | 3,686 | 15 / 5 | 0 | +12.826 / +0.067 ns | 200 MHz | 575 / 337 / 2 |
 
 As on Agilex 5, the fpgacapZero debug cores are the largest single block (about 3,400 LUTs), and the DMA is next in the Verilog build; the `clk` Fmax is set by the example engine's register-read mux in both builds. Per-block numbers and the TCK timing are in [`examples/mpfs_disco_kit/README.md`](examples/mpfs_disco_kit/README.md).

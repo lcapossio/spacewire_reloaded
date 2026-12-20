@@ -70,7 +70,15 @@ Q_CONFIGURE, Q_ENABLE, Q_STOP, Q_RESET = 1, 2, 3, 4
 S_DISABLED, S_RUNNING, S_STOPPING, S_QUIESCENT, S_FAULT = 0, 2, 3, 4, 5
 DST_STATE = 0x7
 DST_MEM_QUIET, DST_STREAM_QUIET = 1 << 4, 1 << 5
+DST_RESYNC = 1 << 9
 DST_BUSY, DST_DONE_VALID, DST_BAD = 1 << 10, 1 << 11, 1 << 12
+DST_TRUNCATED, DST_ABORTED = 1 << 13, 1 << 14
+DMA_RX_CAP_MAX = 2048          # Lite RX_CAP_MAX of the example
+DRAIN_QUIET = 5                # idle polls that end an RX drain
+DRAIN_POLLS_MAX = 2000         # dma_init: idle-wait polls before giving up
+DRAIN_PACKETS_MAX = 8192       # dma_init: above the ~4,160 chars the link holds
+DRAIN_CHARS_MAX = 1 << 17      # register builds: stale RXDATA chars drained at most
+DRAIN_ROUNDS = 8               # dma_init: drain-and-cancel rounds
 LEN_TLAST_TUSER = 1 << 17
 EXPECT_LITE_ID = 0x4158445A    # "AXDZ"
 DMA_MEM = 0x1000_0000          # 8 KiB buffer RAM
@@ -86,6 +94,7 @@ ST_LINK_RUNNING  = 1 << 0
 ST_SELFTEST_BUSY = 1 << 1
 ST_SELFTEST_DONE = 1 << 2
 ST_SELFTEST_PASS = 1 << 3
+ST_RX_AVAIL      = 1 << 5  # the engine RX FIFO holds a beat
 ST_BRINGUP_DONE  = 1 << 6
 ST_AXIL_ERR      = 1 << 7  # sticky: a core AXI-Lite transfer got an error response
 
@@ -153,42 +162,173 @@ def has_dma(axi) -> bool:
     return bool(axi.axi_read(EXAMPLE_CAPS) & CAPS_HOST_DMA)
 
 
-def dma_state_wait(axi, ch, cond, what, tries=2000):
-    st = 0
-    for _ in range(tries):
+def dma_state_wait(axi, ch, cond, what, tries=2000, service=None):
+    """Poll a channel's STATUS until cond(STATUS). service() runs between
+    polls; progress (a stale packet drained) restarts the tries count, and
+    is itself bounded by DRAIN_PACKETS_MAX."""
+    st, idle, served = 0, 0, 0
+    while idle < tries:
         st = axi.axi_read(ch + CH_STATUS)
         if cond(st):
             return st
+        if service is not None and service():
+            served += 1
+            if served > DRAIN_PACKETS_MAX:
+                raise CheckError(f"DMA channel {ch:#x}: more than {DRAIN_PACKETS_MAX} "
+                                 f"stale packets while waiting for {what}")
+            idle = 0
+            continue
+        idle += 1
         time.sleep(0.002)
     raise CheckError(f"DMA channel {ch:#x}: timeout waiting for {what} (STATUS={st:#010x})")
 
 
-def dma_init(axi):
-    """Bring both DMA channels to RUNNING and idle, whatever an earlier run
-    left behind (the usb_blaster and ftdi backends do not reprogram): a
-    transfer still posted is stopped, a fault waits for the memory (TX: and
-    stream) side to go quiet, and the channel is RESET, then CONFIGURE and
-    ENABLE (third_party/axidmaZero docs/abi_lite.md, sections 7 and 13)."""
-    for ch in (DMA_TX, DMA_RX):
-        st = axi.axi_read(ch + CH_STATUS)
+def dma_restart(axi, ch, service=None):
+    """Bring one DMA channel to RUNNING and idle: a transfer still posted is
+    stopped, a fault waits for the memory (TX: and stream) side to go quiet,
+    then RESET, CONFIGURE and ENABLE (third_party/axidmaZero docs/abi_lite.md,
+    sections 7 and 13). service() runs while it waits."""
+    st = axi.axi_read(ch + CH_STATUS)
+    state = st & DST_STATE
+    if state == S_RUNNING and not st & DST_BUSY:
+        return
+    if state == S_RUNNING:
+        axi.axi_write(ch + CH_CMD, Q_STOP)
+        state = S_STOPPING
+    if state == S_STOPPING:                     # a STOP can also end in FAULT
+        st = dma_state_wait(axi, ch, lambda v: v & DST_STATE in (S_QUIESCENT, S_FAULT),
+                            "QUIESCENT", service=service)
         state = st & DST_STATE
-        if state == S_RUNNING and not st & DST_BUSY:
+    if state == S_FAULT:
+        quiet = DST_MEM_QUIET | (DST_STREAM_QUIET if ch == DMA_TX else 0)
+        dma_state_wait(axi, ch, lambda v: v & quiet == quiet, "the fault to quiesce",
+                       service=service)
+    if state != S_DISABLED:
+        print(f"  DMA channel {ch:#x}: reset from STATUS={st:#010x}")
+        axi.axi_write(ch + CH_CMD, Q_RESET)
+        dma_state_wait(axi, ch, lambda v: v & DST_STATE == S_DISABLED, "DISABLED")
+    axi.axi_write(ch + CH_CMD, Q_CONFIGURE)
+    axi.axi_write(ch + CH_CMD, Q_ENABLE)
+    dma_state_wait(axi, ch, lambda v: v & DST_STATE == S_RUNNING, "RUNNING")
+
+
+def dma_rx_service(axi):
+    """Keep a scratch RX buffer posted; True if a packet completed into it."""
+    st = axi.axi_read(DMA_RX + CH_STATUS)
+    if st & DST_STATE != S_RUNNING or st & DST_BUSY:
+        return False
+    axi.axi_write(DMA_RX + CH_ADDR, DMA_RX_BUF)
+    axi.axi_write(DMA_RX + CH_LEN, DMA_RX_CAP_MAX)
+    return bool(st & DST_DONE_VALID)
+
+
+def dma_rx_cancel(axi):
+    """Cancel the scratch RX buffer: STOP, then RESET, CONFIGURE and ENABLE.
+    Returns 1 if a packet completed into it before the STOP took effect,
+    else 0. A STOP leaves an unadmitted transfer pending (BUSY) and
+    completes an admitted one (ABORTED if cut), and RESET erases the
+    result, so DONE_VALID is read at QUIESCENT (third_party/axidmaZero
+    docs/abi_lite.md, section 13)."""
+    st = axi.axi_read(DMA_RX + CH_STATUS)
+    if st & DST_STATE in (S_RUNNING, S_STOPPING):
+        if st & DST_STATE == S_RUNNING:
+            axi.axi_write(DMA_RX + CH_CMD, Q_STOP)
+        st = dma_state_wait(axi, DMA_RX, lambda v: v & DST_STATE in (S_QUIESCENT, S_FAULT),
+                            "QUIESCENT")
+    done = 1 if st & DST_DONE_VALID else 0
+    dma_restart(axi, DMA_RX)
+    return done
+
+
+def dma_init(axi):
+    """Bring both DMA channels to RUNNING and idle, with nothing left in the
+    loop, whatever an earlier run left behind (the usb_blaster and ftdi
+    backends do not reprogram).
+
+    RX goes first: its STOP does not wait for the stream. A TX STOP waits for
+    the packet in flight to finish, which needs the link to drain, so while TX
+    is brought back RX keeps a scratch buffer posted. Stale packets are then
+    drained into it until the RX side is idle, and the scratch buffer is
+    cancelled. The cancel is clean when no packet completed into the buffer
+    before it took effect and afterwards nothing reaches the engine RX FIFO,
+    the FIFO is empty and no tail is being discarded; otherwise the drain
+    runs again. Returns the number of stale packets discarded: one that
+    completes into a buffer still posted when it is called counts, a result
+    already held (such as one the caller has read) does not.
+    """
+    st = axi.axi_read(DMA_RX + CH_STATUS)
+    if st & DST_STATE in (S_RUNNING, S_STOPPING) and st & DST_BUSY:
+        stale = dma_rx_cancel(axi)              # an earlier buffer, still posted
+    else:
+        dma_restart(axi, DMA_RX)
+        stale = 0
+    dma_rx_service(axi)                         # post the buffer; not a stale packet
+
+    def service():
+        nonlocal stale
+        done = dma_rx_service(axi)
+        stale += done
+        return done
+
+    dma_restart(axi, DMA_TX, service=service)
+    for _ in range(DRAIN_ROUNDS):
+        stale += dma_drain(axi)
+        st = axi.axi_read(DMA_RX + CH_STATUS)
+        if st & DST_DONE_VALID or not st & DST_BUSY:
+            continue                              # a packet just completed
+        late = dma_rx_cancel(axi)                 # cancel the scratch buffer
+        stale += late
+        if not late and dma_rx_quiet(axi):
+            break
+    else:
+        st = axi.axi_read(DMA_RX + CH_STATUS)
+        raise CheckError(f"DMA: stale packets keep arriving (RX STATUS={st:#010x})")
+    if stale:
+        print(f"  DMA: discarded {stale} stale packet(s)")
+    return stale
+
+
+def dma_drain(axi):
+    """Drain stale packets into the scratch RX buffer until the RX side is
+    idle for DRAIN_QUIET polls (the buffer posted and empty, RXCOUNT steady,
+    no tail being discarded). Returns the number of packets discarded. Only
+    idle-wait polls since the last packet count against DRAIN_POLLS_MAX; the
+    packets are bounded by the characters the link FIFOs hold (about
+    4,160)."""
+    idle, stale, polls = 0, 0, 0
+    last = axi.axi_read(RXCOUNT)
+    while idle < DRAIN_QUIET:
+        if dma_rx_service(axi):
+            stale += 1
+            idle = polls = 0
+            if stale > DRAIN_PACKETS_MAX:
+                raise CheckError(f"DMA: more than {DRAIN_PACKETS_MAX} stale packets")
             continue
-        if state == S_RUNNING:
-            axi.axi_write(ch + CH_CMD, Q_STOP)
-            state = S_STOPPING
-        if state == S_STOPPING:
-            dma_state_wait(axi, ch, lambda v: v & DST_STATE == S_QUIESCENT, "QUIESCENT")
-        elif state == S_FAULT:
-            quiet = DST_MEM_QUIET | (DST_STREAM_QUIET if ch == DMA_TX else 0)
-            dma_state_wait(axi, ch, lambda v: v & quiet == quiet, "the fault to quiesce")
-        if state != S_DISABLED:
-            print(f"  DMA channel {ch:#x}: reset from STATUS={st:#010x}")
-            axi.axi_write(ch + CH_CMD, Q_RESET)
-            dma_state_wait(axi, ch, lambda v: v & DST_STATE == S_DISABLED, "DISABLED")
-        axi.axi_write(ch + CH_CMD, Q_CONFIGURE)
-        axi.axi_write(ch + CH_CMD, Q_ENABLE)
-        dma_state_wait(axi, ch, lambda v: v & DST_STATE == S_RUNNING, "RUNNING")
+        polls += 1
+        if polls > DRAIN_POLLS_MAX:
+            raise CheckError("DMA: the RX side never went idle while draining stale packets")
+        count = axi.axi_read(RXCOUNT)
+        st = axi.axi_read(DMA_RX + CH_STATUS)
+        quiet = (count == last and st & DST_BUSY and
+                 not st & (DST_DONE_VALID | DST_RESYNC))
+        idle = idle + 1 if quiet else 0
+        last = count
+        time.sleep(0.002)
+    return stale
+
+
+def dma_rx_quiet(axi):
+    """After the scratch buffer is cancelled: True if for DRAIN_QUIET polls
+    no beat reaches the engine RX FIFO, the FIFO stays empty and no tail is
+    being discarded."""
+    last = axi.axi_read(RXCOUNT)
+    for _ in range(DRAIN_QUIET):
+        time.sleep(0.002)
+        st = axi.axi_read(DMA_RX + CH_STATUS)
+        if (axi.axi_read(RXCOUNT) != last or st & DST_RESYNC or
+                axi.axi_read(STATUS) & ST_RX_AVAIL):
+            return False
+    return True
 
 
 def dma_wait(axi, ch, tries=2000):
@@ -219,7 +359,24 @@ def mem_read(axi, addr, n):
     return bytes(out[:n])
 
 
-def host_roundtrip(axi, payload, eep=False, dma=False):
+def rx_drain_registers(axi):
+    """Register builds: discard characters left in RXDATA (the tail of a
+    self-test packet still arriving after the switch to the data-mover)
+    until it reads empty DRAIN_QUIET times in a row; return how many."""
+    quiet = n = 0
+    while quiet < DRAIN_QUIET:
+        if axi.axi_read(RXDATA) & BEAT_VALID:
+            quiet = 0
+            n += 1
+            if n > DRAIN_CHARS_MAX:
+                raise CheckError(f"data-mover: more than {DRAIN_CHARS_MAX} stale chars")
+        else:
+            quiet += 1
+            time.sleep(0.002)
+    return n
+
+
+def host_roundtrip(axi, payload, eep=False, dma=False, stale_ok=True):
     """Send one packet through the host data path and receive it.
 
     Returns the received beats in the RXDATA layout ({tuser, tlast, data}
@@ -227,7 +384,10 @@ def host_roundtrip(axi, payload, eep=False, dma=False):
     (and BEAT_TUSER for an EEP). On the DMA builds a TX buffer is the payload
     plus one marker byte (LEN = payload + 1; LEN.TLAST_TUSER selects EEP), and
     a received packet is its payload plus the marker byte (0x00 EOP, 0x01 EEP
-    with STATUS.BAD); that is mapped onto the same layout.
+    with STATUS.BAD); that is mapped onto the same layout. On the register
+    builds RXDATA is drained first (rx_drain_registers): characters left from
+    before the check are discarded with stale_ok, and are an error without it
+    (for the later round trips of a check, where they would be a duplicate).
     """
     if dma:
         cap = max(4, (len(payload) + 1 + 3) & ~3)
@@ -239,13 +399,23 @@ def host_roundtrip(axi, payload, eep=False, dma=False):
         dma_wait(axi, DMA_TX)
         st = dma_wait(axi, DMA_RX)
         n = axi.axi_read(DMA_RX + CH_RESULT) & 0xFFFF
+        if st & (DST_TRUNCATED | DST_ABORTED):
+            raise CheckError(f"DMA: RX result truncated or aborted (STATUS={st:#010x}, "
+                             f"{n} bytes)")
+        if n != len(payload) + 1:
+            raise CheckError(f"DMA: RX result of {n} bytes for a {len(payload)}-byte "
+                             f"packet plus its marker (STATUS={st:#010x})")
         data = mem_read(axi, DMA_RX_BUF, n)
-        if n == 0:
-            raise CheckError("DMA: empty RX result")
         bad = bool(st & DST_BAD)
+        if data[-1] != int(bad):
+            raise CheckError(f"DMA: end marker {data[-1]:#04x} with STATUS.BAD={int(bad)}")
         return ([BEAT_VALID | b for b in data[:-1]]
                 + [BEAT_VALID | BEAT_TLAST | (BEAT_TUSER if bad else 0) | data[-1]])
 
+    stale = rx_drain_registers(axi)
+    if stale and not stale_ok:
+        raise CheckError(f"data-mover: {stale} unexpected chars in RXDATA before the "
+                         f"round trip (a duplicate of the packet before?)")
     for b in payload:
         axi.axi_write(TXDATA, b)                                        # data chars
     axi.axi_write(TXDATA, BEAT_TLAST | (BEAT_TUSER if eep else 0))       # EOP / EEP
@@ -551,7 +721,7 @@ def run_eep(args) -> int:
     expect(bool(got[-1] & BEAT_TLAST), "EEP marked as end of packet (tlast)")
     expect(bool(got[-1] & BEAT_TUSER), "EEP terminator has tuser=1")
 
-    got = host_roundtrip(axi, [0x42], dma=dma)
+    got = host_roundtrip(axi, [0x42], dma=dma, stale_ok=False)
     print(f"  EOP packet beats: {[hex(g & 0x3FF) for g in got]}")
     expect(bool(got[-1] & BEAT_TLAST), "EOP marked as end of packet (tlast)")
     expect((got[-1] & BEAT_TUSER) == 0, "EOP terminator has tuser=0")
@@ -559,6 +729,121 @@ def run_eep(args) -> int:
     axi.axi_write(CTRL, CTRL_SELFTEST_EN)
     expect_bus_clean(axi)
     print("\nRESULT: PASS - EEP/EOP round-trip verified (tuser distinguishes them)")
+    return 0
+
+
+def dma_stall_tx(axi, size=1500, count=6):
+    """Submit DMA TX packets with no RX buffer posted until one stalls behind
+    the full link (core and engine FIFOs hold about 4,200 chars); return the
+    number submitted."""
+    for i in range(count):
+        mem_write(axi, DMA_TX_BUF, [(i * 31 + k) & 0xFF for k in range(size)] + [0])
+        axi.axi_write(DMA_TX + CH_ADDR, DMA_TX_BUF)
+        axi.axi_write(DMA_TX + CH_LEN, size + 1)
+        last = axi.axi_read(TXCOUNT)
+        for _ in range(500):
+            time.sleep(0.01)
+            if axi.axi_read(DMA_TX + CH_STATUS) & DST_DONE_VALID:
+                break
+            count_now = axi.axi_read(TXCOUNT)
+            if count_now == last:
+                st = axi.axi_read(DMA_TX + CH_STATUS)
+                expect(st & DST_STATE == S_RUNNING and st & DST_BUSY,
+                       f"DMA TX packet {i + 1} stalled behind the full link, "
+                       f"RUNNING and BUSY (STATUS={st:#010x})")
+                return i + 1
+            last = count_now
+        else:
+            raise CheckError(f"DMA TX packet {i + 1} neither completed nor stalled")
+    raise CheckError(f"{count} DMA TX packets of {size} bytes did not fill the link")
+
+
+def dma_stall_held(axi):
+    """dma_stall_tx; return the bytes the engine RX FIFO took meanwhile
+    (RXCOUNT gain): the head of the stall's first packet."""
+    rxc = axi.axi_read(RXCOUNT)
+    dma_stall_tx(axi)
+    return (axi.axi_read(RXCOUNT) - rxc) & 0xFFFFFFFF
+
+
+def dma_check_cut_head(axi, what, held):
+    """The first RX result after a cut of the stall dma_stall_tx made: the
+    head of its first packet (bytes 0, 1, 2, ..., the held bytes the engine
+    RX FIFO took during the stall) closed with an EEP and STATUS.BAD."""
+    axi.axi_write(DMA_RX + CH_ADDR, DMA_RX_BUF)
+    axi.axi_write(DMA_RX + CH_LEN, DMA_RX_CAP_MAX)
+    st = dma_wait(axi, DMA_RX)
+    n = axi.axi_read(DMA_RX + CH_RESULT) & 0xFFFF
+    data = list(mem_read(axi, DMA_RX_BUF, n))
+    expect(st & DST_BAD and not st & (DST_TRUNCATED | DST_ABORTED) and 2 <= n <= 65
+           and n == held + 1 and data[-1] == 1 and data[:-1] == list(range(n - 1)),
+           f"{what}: the cut RX head ({n - 1} bytes, {held} held) is closed with an EEP "
+           f"(STATUS={st:#010x}, data {data[:8]}...{data[-2:]})")
+
+
+def dma_check_roundtrip(axi, what):
+    payload = [0xA5, 0x5A, 0x00, 0xFF, 0x10]
+    got = host_roundtrip(axi, payload, dma=True)
+    expect([g & 0xFF for g in got[:-1]] == payload and not got[-1] & BEAT_TUSER,
+           f"{what}: DMA round trip intact")
+
+
+def run_dmarecover(args) -> int:
+    """DMA builds: a DMA TX packet stalled behind a full link (no RX buffer
+    posted) is recovered by the host bring-up (dma_init), and cut by a switch
+    to the self-test and by a soft reset without leaving a joined packet."""
+    from fcapz.ejtagaxi import EjtagAxiController
+
+    t = make_transport(args)
+    axi = EjtagAxiController(t, chain=args.axi_chain)
+    axi.connect()
+    poll(lambda: axi.axi_read(STATUS), ST_BRINGUP_DONE)
+    if not has_dma(axi):
+        raise CheckError("--dmarecover needs a DMA build (EXAMPLE_CAPS.HOST_DMA)")
+    axi.axi_write(CTRL, 0x0)
+    poll(lambda: axi.axi_read(STATUS), ST_LINK_RUNNING)
+    dma_init(axi)
+
+    print("  stalled TX, host bring-up:")
+    dma_stall_tx(axi)
+    dma_init(axi)
+    dma_check_roundtrip(axi, "after dma_init on a stalled TX")
+
+    print("  stalled TX, switch to the self-test:")
+    held = dma_stall_held(axi)
+    axi.axi_write(CTRL, CTRL_SELFTEST_EN | CTRL_SELFTEST_STRT)
+    st = poll(lambda: axi.axi_read(DMA_TX + CH_STATUS), DST_DONE_VALID)
+    expect(not st & DST_BUSY, "the cut DMA TX packet completes (its rest dropped)")
+    time.sleep(0.2)
+    st = axi.axi_read(STATUS)
+    txc, pkts, errc = (axi.axi_read(TXCOUNT), axi.axi_read(PKTCOUNT),
+                       axi.axi_read(ERRCOUNT))
+    expect(st & ST_SELFTEST_DONE and st & ST_SELFTEST_PASS and pkts == SELFTEST_PKTS
+           and errc == 0 and txc == SELFTEST_PKTS * (SELFTEST_LEN + 1),
+           f"a fresh self-test run passes after the cut (STATUS={st:#010x}, "
+           f"TX={txc}, packets={pkts}, errors={errc})")
+    axi.axi_write(CTRL, 0x0)
+    time.sleep(0.01)
+    dma_check_cut_head(axi, "self-test cut", held)
+    expect(dma_init(axi) == 0, "self-test cut: nothing else reaches the DMA")
+    dma_check_roundtrip(axi, "after the self-test cut")
+
+    print("  stalled TX, soft reset:")
+    held = dma_stall_held(axi)
+    axi.axi_write(CTRL, CTRL_SOFT_RESET)
+    time.sleep(0.05)
+    poll(lambda: axi.axi_read(STATUS), ST_BRINGUP_DONE)
+    poll(lambda: axi.axi_read(STATUS), ST_LINK_RUNNING)
+    st = axi.axi_read(DMA_TX + CH_STATUS)
+    expect(st & DST_DONE_VALID and not st & DST_BUSY,
+           f"soft-reset cut: the stalled DMA TX packet completes (STATUS={st:#010x})")
+    dma_check_cut_head(axi, "soft-reset cut", held)
+    expect(dma_init(axi) == 0, "soft-reset cut: nothing else reaches the DMA")
+    dma_check_roundtrip(axi, "after the soft-reset cut")
+
+    axi.axi_write(CTRL, CTRL_SELFTEST_EN)
+    expect_bus_clean(axi)
+    print("\nRESULT: PASS - DMA recovery and packet cuts verified")
     return 0
 
 
@@ -643,6 +928,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="send SpaceWire TimeCodes and check they loop back")
     p.add_argument("--eep", action="store_true",
                    help="check EEP (error end of packet) round-trips with tuser=1")
+    p.add_argument("--dmarecover", action="store_true",
+                   help="DMA builds: recover a DMA TX packet stalled behind a full link "
+                        "(host bring-up, self-test switch, soft reset)")
     p.add_argument("--loadfault", action="store_true",
                    help="inject a fault under sustained load and check clean recovery")
     args = p.parse_args(argv)
@@ -655,6 +943,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_eep(args)
         if args.loadfault:
             return run_loadfault(args)
+        if args.dmarecover:
+            return run_dmarecover(args)
         return run_stress(args) if args.stress > 0 else run(args)
     except CheckError as exc:
         print(f"\nRESULT: FAIL - {exc}", file=sys.stderr)

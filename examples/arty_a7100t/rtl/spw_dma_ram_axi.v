@@ -6,8 +6,10 @@
  * AXI4 slave on port B of spw_dma_ram for the axidmaZero Lite memory
  * master: 32-bit data, INCR bursts of 4-byte beats, no IDs. One read burst
  * and one write burst may be in flight together (Lite's TX reads while its
- * RX writes); they share the RAM port beat by beat, alternating when both
- * want it.
+ * RX writes); they share the RAM port clock by clock. While both are open
+ * the port alternates between a read slot and a write slot, decided by a
+ * register, so WREADY is a function of registers only (no path from WVALID
+ * or RREADY), and a write burst waiting for its W data never blocks reads.
  *
  * The memory sits at BASE and spans 2^AW words. A beat outside it is not
  * written / reads 0 and answers DECERR, so a stray DMA address faults the
@@ -84,12 +86,13 @@ module spw_dma_ram_axi #(
 
     // A read beat may be issued when the R register will be free next clock.
     wire rd_want = rd_act && !rd_wait && (!s_axi_rvalid || s_axi_rready);
-    wire wr_want = wr_act && !s_axi_bvalid && s_axi_wvalid;
-    reg  prefer_rd;         // alternate when both want the port
-    wire rd_go   = rd_want && (!wr_want || prefer_rd);
-    wire wr_go   = wr_want && !rd_go;
+    // The write side owns the port in every clock that is not a read slot.
+    reg  rd_slot;           // this clock is the read burst's (both open)
+    wire wr_rdy  = wr_act && !s_axi_bvalid && !rd_slot;
+    wire wr_go   = wr_rdy && s_axi_wvalid;
+    wire rd_go   = rd_want && !wr_rdy;
 
-    assign s_axi_wready = wr_go;
+    assign s_axi_wready = wr_rdy;
 
     wire wr_ok = in_mem(wr_addr);
     wire rd_ok = in_mem(rd_addr);
@@ -118,10 +121,9 @@ module spw_dma_ram_axi #(
             rd_wait       <= 1'b0;
             rd_wait_ok    <= 1'b0;
             rd_wait_last  <= 1'b0;
-            prefer_rd     <= 1'b0;
+            rd_slot       <= 1'b0;
         end else begin
-            if (rd_want && wr_want)
-                prefer_rd <= !prefer_rd;
+            rd_slot <= rd_act && wr_act && !rd_slot;
 
             // ---- write ----
             if (s_axi_awvalid && s_axi_awready) begin
