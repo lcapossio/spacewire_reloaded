@@ -63,6 +63,7 @@ The original upstream README is preserved verbatim as [README.spacewire_light.md
 - `doc` — the preserved SpaceWire Light manual and architecture documentation.
 - `third_party/cocotbext-axi` — vendored AXI BFM fork (git submodule).
 - `third_party/axidmaZero` — the axidmaZero DMA used by the Verilog hardware examples (git submodule).
+- `third_party/fpgacapZero` — the fpgacapZero JTAG debug cores and host package used by all three hardware examples (git submodule).
 
 ## System Architecture
 

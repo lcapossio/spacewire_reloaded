@@ -81,7 +81,7 @@ The loopback engine and the host scripts are shared with the Arty example
 Verilog, [`../arty_a7100t/rtl/spw_loopback_axi.vhd`](../arty_a7100t/rtl/spw_loopback_axi.vhd)
 for VHDL; see the Arty [Host DMA](../arty_a7100t/README.md#host-dma-verilog-builds)
 section), and so are the fpgacapZero and axidmaZero submodules, needed for the
-Quartus build: `git submodule update --init examples/arty_a7100t/fpgacapZero
+Quartus build: `git submodule update --init third_party/fpgacapZero
 third_party/axidmaZero` (axidmaZero for the Verilog build only).
 
 ## Vendor-specific parts
@@ -186,7 +186,7 @@ USB-Blaster III through Quartus `quartus_stp` (fcapz `usb_blaster` backend;
 `quartus_stp` must be on `PATH`, or pass `--quartus-stp <path>`). The checks are
 the Arty example's, run unchanged. Install the host from the submodule so it
 matches the debug-core RTL in the build:
-`python -m pip install ./examples/arty_a7100t/fpgacapZero`.
+`python -m pip install ./third_party/fpgacapZero`.
 
 ```sh
 python examples/de25_nano/host_loopback_test.py              # identity, CORE_ID, VERSION, self-check, data-mover, EIO

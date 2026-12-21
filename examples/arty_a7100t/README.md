@@ -86,7 +86,7 @@ All four lit = link up and loopback self-check passed. `btn[0]` resets the desig
 | `host_loopback_test.py` | fcapz host verification (`--stress` soak, `--inject`/`--loadfault` faults, `--timecode`, `--eep`, `--dmarecover` on DMA builds) |
 | `ela_capture_demo.py` | fcapz ELA waveform capture of the live SpaceWire D/S lines |
 | `tb/` | cocotb functional sim (engine + core, internal loopback) |
-| `fpgacapZero/` | fpgacapZero debug-core RTL (git submodule) |
+| `../../third_party/fpgacapZero/` | fpgacapZero debug-core RTL and host package (git submodule, Apache-2.0) |
 | `../../third_party/axidmaZero/` | axidmaZero DMA RTL (git submodule, Apache-2.0); `scripts/axidmazero_gen.py` generates its ABI header into `build/axidmazero_gen/` |
 
 ## Host register map (AXI4, 32-bit)
@@ -231,8 +231,12 @@ The fpgacapZero RTL and, for the Verilog builds, the axidmaZero RTL are git
 submodules. On a fresh checkout:
 
 ```sh
-git submodule update --init examples/arty_a7100t/fpgacapZero third_party/axidmaZero
+git submodule update --init third_party/fpgacapZero third_party/axidmaZero
 ```
+
+The fpgacapZero submodule used to live at `examples/arty_a7100t/fpgacapZero`.
+In a clone made before the move, run `git submodule sync` and then the
+command above after pulling, and delete the old folder if it is still there.
 
 The Verilog builds generate the axidmaZero ABI header into
 `build/axidmazero_gen/` before Vivado runs (Python 3.11 or newer, for
@@ -317,7 +321,7 @@ SPW_RUN_VHDL_COCOTB=1 python -m pytest examples/arty_a7100t/tb/test_spw_loopback
 ## Verify on hardware (fcapz)
 
 Install the fcapz host from the submodule, so it matches the debug-core RTL in
-the bitstream (`python -m pip install ./examples/arty_a7100t/fpgacapZero`), then
+the bitstream (`python -m pip install ./third_party/fpgacapZero`), then
 program the board and run the host check (hw_server backend programs on connect):
 
 ```sh

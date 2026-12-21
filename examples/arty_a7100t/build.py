@@ -6,7 +6,7 @@
 
 Builds the all-Verilog or the mixed-language VHDL variant. The fpgacapZero
 debug-core RTL is taken from the git submodule at
-``examples/arty_a7100t/fpgacapZero`` and, for the Verilog build, the axidmaZero
+``third_party/fpgacapZero`` and, for the Verilog build, the axidmaZero
 DMA from ``third_party/axidmaZero`` (its headers are generated into
 ``build/axidmazero_gen`` first); run ``git submodule update --init`` first on a
 fresh checkout.
@@ -29,7 +29,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-SUBMODULE = HERE / "fpgacapZero"
+SUBMODULE = ROOT / "third_party" / "fpgacapZero"
 sys.path.insert(0, str(ROOT / "scripts"))
 import axidmazero_gen  # noqa: E402
 TCL = {"verilog": HERE / "build_arty.tcl", "vhdl": HERE / "build_arty_vhdl.tcl"}
@@ -70,7 +70,7 @@ def main() -> int:
     if not (SUBMODULE / "rtl").is_dir():
         raise SystemExit(
             f"ERROR: fpgacapZero submodule missing at {SUBMODULE}.\n"
-            "Run: git submodule update --init examples/arty_a7100t/fpgacapZero"
+            "Run: git submodule update --init third_party/fpgacapZero"
         )
 
     if args.hdl == "verilog":

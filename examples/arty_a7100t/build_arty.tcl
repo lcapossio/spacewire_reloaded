@@ -9,7 +9,7 @@
 set part        xc7a100tcsg324-1
 set example_dir [file normalize [file dirname [info script]]]
 set root        [file normalize $example_dir/../..]
-set fcapz       $example_dir/fpgacapZero
+set fcapz       $root/third_party/fpgacapZero
 set spw         $root/rtl/verilog
 # axidmaZero Lite DMA (submodule) and its generated headers (build.py runs
 # scripts/axidmazero_gen.py first).
