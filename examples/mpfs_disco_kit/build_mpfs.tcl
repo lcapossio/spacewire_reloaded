@@ -29,6 +29,10 @@ set outdir [file normalize $outdir]
 set here    "$repo/examples/mpfs_disco_kit"
 set engine  "$repo/examples/arty_a7100t/rtl"
 set fcapz   "$repo/examples/arty_a7100t/fpgacapZero/rtl"
+# axidmaZero Lite DMA (submodule; Verilog build) and its generated headers
+# (build.py runs scripts/axidmazero_gen.py first).
+set dmaz     "$repo/third_party/axidmaZero/rtl"
+set dmaz_gen "$repo/build/axidmazero_gen"
 set top     "spw_mpfs_disco_kit_top"
 set project $top
 
@@ -59,7 +63,22 @@ if {$hdl eq "verilog"} {
     } {
         lappend sources "$repo/rtl/verilog/$f"
     }
-    lappend sources "$engine/spw_loopback_axi.v" "$here/rtl/$top.v"
+    if {![file exists "$dmaz_gen/axidmazero_lite.vh"]} {
+        puts "ERROR: missing axidmaZero headers: python scripts/axidmazero_gen.py"
+        exit 1
+    }
+    lappend sources "$engine/spw_loopback_axi.v"
+    foreach f {spw_dma_ram.v spw_dma_ram_axi.v spw_dma_bus.v spw_loopback_dma.v} {
+        lappend sources "$engine/$f"
+    }
+    lappend sources "$dmaz_gen/axidmazero_lite.vh" "$dmaz/axidmaz_check.vh"
+    foreach f {
+        axidmaz_lite_chan.v axidmaz_lite_mem.v axidmaz_lite_rx.v axidmaz_lite_tx.v
+        axidmaz_lite_core.v
+    } {
+        lappend sources "$dmaz/$f"
+    }
+    lappend sources "$here/rtl/$top.v"
 } elseif {$hdl eq "vhdl"} {
     project_settings -vhdl_mode {VHDL_2008}
     foreach f {
@@ -108,6 +127,12 @@ organize_tool_files -tool {PLACEROUTE} \
 organize_tool_files -tool {VERIFYTIMING} \
     -file "$here/mpfs_disco_kit.sdc" \
     -module "${top}::work" -input_type {constraint}
+
+if {$hdl eq "verilog"} {
+    # The Lite RTL includes axidmazero_lite.vh from the generated directory.
+    configure_tool -name {SYNTHESIZE} \
+        -params "SYNPLIFY_OPTIONS:set_option -include_path {$dmaz_gen;$dmaz}"
+}
 
 run_tool -name {SYNTHESIZE}
 if {$flow eq "full"} {

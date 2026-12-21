@@ -11,6 +11,13 @@ set example_dir [file normalize [file dirname [info script]]]
 set root        [file normalize $example_dir/../..]
 set fcapz       $example_dir/fpgacapZero
 set spw         $root/rtl/verilog
+# axidmaZero Lite DMA (submodule) and its generated headers (build.py runs
+# scripts/axidmazero_gen.py first).
+set dmaz        $root/third_party/axidmaZero/rtl
+set dmaz_gen    $root/build/axidmazero_gen
+if {![file exists $dmaz_gen/axidmazero_lite.vh]} {
+    error "missing $dmaz_gen/axidmazero_lite.vh: run python scripts/axidmazero_gen.py (build.py does)"
+}
 
 # Vivado 2025.2 can leave the per-user Tcl store support package outside the
 # startup auto_path (tclapp::load_apps "Could not open ..." errors). Add the
@@ -66,7 +73,17 @@ read_verilog [list \
     $spw/spw_axi_lite_regs.v \
     $spw/spw_axi_top.v \
     $example_dir/rtl/spw_loopback_axi.v \
+    $example_dir/rtl/spw_dma_ram.v \
+    $example_dir/rtl/spw_dma_ram_axi.v \
+    $example_dir/rtl/spw_dma_bus.v \
+    $example_dir/rtl/spw_loopback_dma.v \
+    $dmaz/axidmaz_lite_chan.v \
+    $dmaz/axidmaz_lite_mem.v \
+    $dmaz/axidmaz_lite_rx.v \
+    $dmaz/axidmaz_lite_tx.v \
+    $dmaz/axidmaz_lite_core.v \
     $example_dir/rtl/spw_arty_a7100t_top.v ]
+set incdirs [list $fcapz/rtl $dmaz_gen $dmaz]
 
 set fast 0
 if {[info exists ::env(SPW_FAST)] && $::env(SPW_FAST) eq "1"} { set fast 1 }
@@ -96,7 +113,7 @@ if {$fast} {
     set fastdiv 0
     if {$div_override ne ""} { set fastdiv $div_override }
     read_xdc $example_dir/arty_a7100t_fast.xdc
-    synth_design -top spw_arty_a7100t_top -part $part -include_dirs $fcapz/rtl \
+    synth_design -top spw_arty_a7100t_top -part $part -include_dirs $incdirs \
         -generic RXIMPL=1 -generic TXIMPL=1 -generic RXCHUNK=2 -generic USE_MMCM=1 \
         -generic LINK_TXDIVCNT=$fastdiv {*}$extgen
 
@@ -111,7 +128,7 @@ if {$fast} {
     set gengen [list]
     if {$div_override ne ""} { set gengen [list -generic LINK_TXDIVCNT=$div_override] }
     read_xdc $example_dir/arty_a7100t.xdc
-    synth_design -top spw_arty_a7100t_top -part $part -include_dirs $fcapz/rtl {*}$extgen {*}$gengen
+    synth_design -top spw_arty_a7100t_top -part $part -include_dirs $incdirs {*}$extgen {*}$gengen
     set bit  $example_dir/spw_arty_a7100t_top${extsfx}${divsfx}.bit
     set trpt $example_dir/timing_verilog${extsfx}${divsfx}.rpt
     set urpt $example_dir/utilization_verilog${extsfx}${divsfx}.rpt

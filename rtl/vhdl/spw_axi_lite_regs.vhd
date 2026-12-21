@@ -6,7 +6,7 @@
 -- AXI4-Lite control and status registers for SpaceWire Reloaded.
 --
 -- VERSION encoding: [31:16] major, [15:8] minor, [7:0] patch
--- (x"00010002" = 1.0.2).
+-- (x"00010100" = 1.1.0).
 --
 
 library ieee;
@@ -17,7 +17,7 @@ entity spw_axi_lite_regs is
     generic (
         ADDR_WIDTH: integer := 8;
         CORE_ID:    std_logic_vector(31 downto 0) := x"53505752";
-        VERSION:    std_logic_vector(31 downto 0) := x"00010002"
+        VERSION:    std_logic_vector(31 downto 0) := x"00010100"
     );
     port (
         clk:            in  std_logic;

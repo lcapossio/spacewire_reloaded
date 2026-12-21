@@ -44,7 +44,8 @@ The original upstream README is preserved verbatim as [README.spacewire_light.md
 - **Dual language** — VHDL and Verilog-2001, kept in parity with trace, waveform, and manifest cross-checks in CI, plus formal equivalence proofs for several blocks, including the dual-clock fast front ends ([parity/formal/README.md](parity/formal/README.md)). The Verilog also parses as SystemVerilog (checked by lint).
 - **AXI4-Lite register block** — link control, live status, sticky errors, interrupts, and TimeCode TX/RX in a 64-byte aperture.
 - **AXI4-Stream N-Char path** — TX (sink) and RX (source) bridges that preserve SpaceWire's explicit EOP/EEP characters instead of hiding them in the data byte.
-- **Bus-neutral internal split** — the SpaceWire core keeps a simple control/data interface, so further wrappers (AHB/APB, an AXI-DMA data path) can be added without touching the core.
+- **Bus-neutral internal split** — the SpaceWire core keeps a simple control/data interface, so further wrappers (AHB/APB) can be added without touching the core.
+- **DMA data path (examples)** — the Verilog hardware examples move whole packets between the link and memory with an [axidmaZero](https://github.com/lcapossio/axidmaZero) Lite DMA on the core's AXI4-Stream ports, EOP and EEP included.
 - **Vendor-neutral CDC** — two-flop synchronisers carrying Xilinx/Intel/Lattice/Synplify attributes, with Vivado/Quartus/Lattice constraint templates.
 - **Verification** — a dual-language cocotb regression, two-layer AXI protocol checking, SpaceWire exchange-level conformance checks, explicit functional coverage, and Verilator line/branch/expression/toggle coverage.
 - **Hardware examples** — an Arty A7-100T loopback design (Verilog and VHDL, Vivado) validated over JTAG, and a DE25-Nano loopback design (Verilog and VHDL, Quartus Prime Pro) for Intel Agilex 5, validated over JTAG (USB-Blaster) with the same fpgacapZero host checks, and a PolarFire SoC Discovery Kit loopback design (Verilog and VHDL, Libero SoC), validated over JTAG (embedded FlashPro5) with the same checks.
@@ -61,6 +62,7 @@ The original upstream README is preserved verbatim as [README.spacewire_light.md
 - `examples/mpfs_disco_kit` — the PolarFire SoC Discovery Kit hardware example.
 - `doc` — the preserved SpaceWire Light manual and architecture documentation.
 - `third_party/cocotbext-axi` — vendored AXI BFM fork (git submodule).
+- `third_party/axidmaZero` — the axidmaZero DMA used by the Verilog hardware examples (git submodule).
 
 ## System Architecture
 
@@ -89,7 +91,7 @@ The AXI-Lite control/status block uses 32-bit little-endian registers in a 64-by
 | Offset | Name | Access | Reset | Description |
 | --- | --- | --- | --- | --- |
 | `0x00` | `CORE_ID` | RO | `0x53505752` | Core identifier, ASCII `SPWR`. |
-| `0x04` | `VERSION` | RO | `0x00010002` | Core version: bits `[31:16]` major, `[15:8]` minor, `[7:0]` patch, so `0x00010002` is 1.0.2. |
+| `0x04` | `VERSION` | RO | `0x00010100` | Core version: bits `[31:16]` major, `[15:8]` minor, `[7:0]` patch, so `0x00010100` is 1.1.0. |
 | `0x08` | `CONTROL` | RW | `0x00000000` | Link control bits. |
 | `0x0C` | `STATUS` | RO | live | Link, FIFO, TimeCode, and error status. |
 | `0x10` | `TXDIVCNT` | RW | `0x00000000` | Run-state transmit divider, low byte only. The transmitted bit rate is the active TX clock divided by `TXDIVCNT + 1`. Startup uses the derived 10 Mbit/s divider instead. |
@@ -131,7 +133,7 @@ The AXI-Lite control/status block uses 32-bit little-endian registers in a 64-by
 
 ## Building and Testing
 
-Fetch the submodules and install the Python regression dependencies:
+Fetch the submodules and install the Python regression dependencies (Python 3.11 or newer: the axidmaZero header generation used by the Verilog examples' lint, simulation and builds reads TOML with `tomllib`):
 
 ```sh
 git submodule update --init --recursive
@@ -230,13 +232,14 @@ RTL line coverage is measured separately with Verilator: `python3 tests/cocotb/v
 
 - Loopback is internal (`spw_do/spw_so` wired to `spw_di/spw_si` inside the FPGA) or external through Pmod JA, selected by the `LOOPBACK_INTERNAL` generic/parameter.
 - A small engine (`spw_loopback_axi`) is the AXI-Lite master that brings the link up and reads back the SpaceWire `CORE_ID` and `VERSION`, owns the N-Char AXI-Stream for a fabric self-check and a host data-mover, and presents an AXI4 register file to the fpgacapZero EJTAG-AXI bridge. Two ELAs capture the SpaceWire D/S lines and the received byte; two EIOs and the LEDs mirror link/self-check status.
+- In the Verilog builds the host data-mover is an [axidmaZero](https://github.com/lcapossio/axidmaZero) Lite DMA (`spw_loopback_dma`): the host writes a packet into an 8 KiB on-chip RAM and the DMA sends it, and received packets land in the same RAM, EOP or EEP marked. The VHDL builds keep the `TXDATA`/`RXDATA` register data-mover until axidmaZero has a VHDL port.
 - The same cocotb test drives the engine over its AXI4 slave (exactly as fcapz does) and passes against both the Verilog (Icarus) and VHDL (GHDL) builds; the `fcapz` host script repeats the checks on real hardware.
 
 See [`examples/arty_a7100t/README.md`](examples/arty_a7100t/README.md) for the register map, build, simulation, and hardware-verification steps, plus resource/timing numbers.
 
 ## Hardware Example: DE25-Nano (Agilex 5)
 
-[`examples/de25_nano/`](examples/de25_nano/) targets the Terasic DE25-Nano (Intel/Altera Agilex 5 E-series, `A5EB013BB23BE4SR1`) and is built with Quartus Prime Pro. It shows that the core and the `spw_loopback_axi` engine port unchanged from Artix-7 to Agilex 5. The vendor-specific parts sit in two wrappers under `rtl/intel/`, each with behavioral stubs for simulation: the Agilex configuration reset release (Altera Reset Release IP) and the fpgacapZero JTAG debug cores (Intel `sld_virtual_jtag` ELA, EIO and EJTAG-AXI).
+[`examples/de25_nano/`](examples/de25_nano/) targets the Terasic DE25-Nano (Intel/Altera Agilex 5 E-series, `A5EB013BB23BE4SR1`) and is built with Quartus Prime Pro. It shows that the core and the loopback engine (with the axidmaZero DMA in the Verilog build) port unchanged from Artix-7 to Agilex 5. The vendor-specific parts sit in two wrappers under `rtl/intel/`, each with behavioral stubs for simulation: the Agilex configuration reset release (Altera Reset Release IP) and the fpgacapZero JTAG debug cores (Intel `sld_virtual_jtag` ELA, EIO and EJTAG-AXI).
 
 - One `spw_axi_top` link in internal loopback, clocked from the board's 50 MHz `CLOCK1_50`, running at 10 Mbit/s (generic RX/TX front ends).
 - After configuration (or `KEY0`), the engine brings the link up over AXI-Lite and runs the fabric self-check on its own; `LEDR0`-`LEDR3` show bring-up, link running, self-check done and passed (all four lit = pass). No host is needed.
@@ -248,7 +251,7 @@ See [`examples/de25_nano/README.md`](examples/de25_nano/README.md) for pins, bui
 
 ## Hardware Example: PolarFire SoC Discovery Kit
 
-[`examples/mpfs_disco_kit/`](examples/mpfs_disco_kit/) targets the Microchip PolarFire SoC Discovery Kit (MPFS-DISCO-KIT, `MPFS095T-1FCSG325E`) and is built with Libero SoC. The core and the `spw_loopback_axi` engine are again unchanged; only the FPGA fabric is used (the RISC-V MSS is left unconfigured). The vendor-specific parts sit in two wrappers under `rtl/microchip/`, each with behavioral stubs for simulation: the fabric power-on reset (`FABRIC_POR_N` of the PolarFire `INIT` block) and the fpgacapZero cores behind PolarFire's single user JTAG primitive (`UJTAG`): the core manager with an ELA and an EIO on `USER1`, the EJTAG-AXI bridge on `USER2`.
+[`examples/mpfs_disco_kit/`](examples/mpfs_disco_kit/) targets the Microchip PolarFire SoC Discovery Kit (MPFS-DISCO-KIT, `MPFS095T-1FCSG325E`) and is built with Libero SoC. The core and the loopback engine (with the axidmaZero DMA in the Verilog build) are again unchanged; only the FPGA fabric is used (the RISC-V MSS is left unconfigured). The vendor-specific parts sit in two wrappers under `rtl/microchip/`, each with behavioral stubs for simulation: the fabric power-on reset (`FABRIC_POR_N` of the PolarFire `INIT` block) and the fpgacapZero cores behind PolarFire's single user JTAG primitive (`UJTAG`): the core manager with an ELA and an EIO on `USER1`, the EJTAG-AXI bridge on `USER2`.
 
 - One `spw_axi_top` link in internal loopback, clocked from the board's 50 MHz `REF_CLK_50MHz`, running at 10 Mbit/s (generic RX/TX front ends).
 - After programming (or `SWITCH1`), the engine brings the link up and runs the fabric self-check on its own; `LED1`-`LED4` show bring-up, link running, self-check done and passed (all four lit = pass). No host is needed. PolarFire registers keep their contents across a JTAG reprogram and ignore initial values, so the reset comes from the device's fabric power-on reset rather than from fabric registers.
@@ -277,25 +280,25 @@ The core is small — a few hundred LUTs/FFs and one block-RAM tile (the two RAM
 
 ### Quartus place-and-route (Agilex 5, full DE25-Nano design)
 
-The complete DE25-Nano example (`spw_axi_top` in the generic configuration, the `spw_loopback_axi` engine, the fpgacapZero ELA/EIO/EJTAG-AXI debug cores and the reset logic, with I/O) was compiled with Quartus Prime Pro 26.1 for `A5EB013BB23BE4SR1` (timing models Preliminary; core version 1.0.2, 2026-12-14). `clk` is constrained at 50 MHz and JTAG TCK at 24 MHz; the design is fully constrained. Slack is the worst case over all timing corners; Fmax is the Quartus restricted Fmax of the slowest corner. The `spw_axi_top` share is taken from the fitter's per-entity table (ALMs needed, dedicated logic registers, M20K blocks).
+The complete DE25-Nano example (`spw_axi_top` in the generic configuration, the loopback engine, the fpgacapZero ELA/EIO/EJTAG-AXI debug cores and the reset logic, with I/O) was compiled on 2026-12-20 (VHDL) and 2026-12-21 (Verilog) with Quartus Prime Pro 26.1 for `A5EB013BB23BE4SR1` (timing models Preliminary; core version 1.1.0). The Verilog build includes the host DMA (axidmaZero Lite, an 8 KiB buffer RAM and the host bus, about 1,180 ALMs and 6 M20K more than the 2026-12-14 register build); the VHDL build keeps the register data-mover. `clk` is constrained at 50 MHz and JTAG TCK at 24 MHz; the design is fully constrained. Slack is the worst case over all timing corners; Fmax is the Quartus restricted Fmax of the slowest corner. The `spw_axi_top` share is taken from the fitter's per-entity table (ALMs needed, dedicated logic registers, M20K blocks).
 
 | Source | Whole design ALMs | Registers | RAM blocks (bits) | DSP | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (ALMs / registers / M20K) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 3,604 / 46,800 | 6,198 | 5 (86,016) | 0 | +13.645 / +0.026 ns | 157 MHz | 224 / 342 / 2 |
-| VHDL | 3,579 / 46,800 | 6,172 | 5 (86,016) | 0 | +14.450 / +0.042 ns | 180 MHz | 231 / 346 / 2 |
+| Verilog (DMA) | 4,785 / 46,800 | 7,816 | 11 (168,960) | 0 | +13.296 / +0.048 ns | 149 MHz | 227 / 354 / 2 |
+| VHDL | 3,569 / 46,800 | 6,153 | 5 (86,016) | 0 | +14.838 / +0.032 ns | 194 MHz | 226 / 338 / 2 |
 
-Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 225 ALMs plus its two FIFO RAMs. The worst `clk` path is outside the SpaceWire core: the example engine's register-read mux in the Verilog build, and a path inside the debug core's EJTAG-AXI bridge (burst length into its response FIFO) in the VHDL build. Quartus only works to the 50 MHz requirement, so Fmax varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
+Most of the whole-design area is the fpgacapZero debug infrastructure (about 2,700 ALMs, depending on fitter packing); the SpaceWire core itself is about 225 ALMs plus its two FIFO RAMs. The worst `clk` path is outside the SpaceWire core: in both builds it runs from the reset synchronizer into a burst FIFO of the debug core's EJTAG-AXI bridge. Quartus only works to the 50 MHz requirement, so Fmax varies between compiles. Per-entity numbers are in [`examples/de25_nano/README.md`](examples/de25_nano/README.md).
 
 ### Libero place-and-route (PolarFire SoC, full Discovery Kit design)
 
-The complete Discovery Kit example (`spw_axi_top` in the generic configuration, the `spw_loopback_axi` engine, the fpgacapZero ELA/EIO/EJTAG-AXI debug cores and the reset logic, with I/O) was built with Libero SoC 2025.2 (Synplify Pro) for `MPFS095T-1FCSG325E` (-1, 1.0 V core; core version 1.0.2, 2026-12-14). `clk` is constrained at 50 MHz and JTAG TCK at 6 MHz; the design is fully constrained, with the TCK/`clk` crossings bounded to 16 ns. Slack is the worst case over SmartTime's three timing corners; Fmax is computed from the worst `clk` register-to-register setup slack of the slowest corner.
+The complete Discovery Kit example (`spw_axi_top` in the generic configuration, the loopback engine, the fpgacapZero ELA/EIO/EJTAG-AXI debug cores and the reset logic, with I/O) was built on 2026-12-20 (VHDL) and 2026-12-21 (Verilog) with Libero SoC 2025.2 (Synplify Pro) for `MPFS095T-1FCSG325E` (-1, 1.0 V core; core version 1.1.0). The Verilog build includes the host DMA (about 2,620 4LUTs, 1,590 DFFs and 5 LSRAM more than the 2026-12-14 register build); the VHDL build keeps the register data-mover. `clk` is constrained at 50 MHz and JTAG TCK at 6 MHz; the design is fully constrained, with the TCK/`clk` crossings bounded to 16 ns. Slack is the worst case over SmartTime's three timing corners; Fmax is computed from the worst `clk` register-to-register setup slack of the slowest corner.
 
 | Source | Whole design 4LUT | DFF | uSRAM / LSRAM | Math | `clk` setup / hold slack @ 50 MHz | `clk` Fmax | of which `spw_axi_top` (4LUT / DFF / LSRAM) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 4,940 / 93,516 | 3,694 | 15 / 5 | 0 | +13.122 / +0.004 ns | 194 MHz | 558 / 337 / 2 |
-| VHDL | 4,888 / 93,516 | 3,686 | 15 / 5 | 0 | +13.116 / +0.049 ns | 192 MHz | 567 / 337 / 2 |
+| Verilog (DMA) | 7,565 / 93,516 | 5,280 | 17 / 10 | 0 | +13.116 / +0.036 ns | 178 MHz | 556 / 337 / 2 |
+| VHDL | 4,958 / 93,516 | 3,686 | 15 / 5 | 0 | +12.826 / +0.067 ns | 200 MHz | 575 / 337 / 2 |
 
-As on Agilex 5, the fpgacapZero debug cores are most of the area (about 3,400 LUTs); the `clk` Fmax is set by the example engine's register-read mux. Per-block numbers and the TCK timing are in [`examples/mpfs_disco_kit/README.md`](examples/mpfs_disco_kit/README.md).
+As on Agilex 5, the fpgacapZero debug cores are the largest single block (about 3,400 LUTs), and the DMA is next in the Verilog build; the `clk` Fmax is set by the example engine's register-read mux in both builds. Per-block numbers and the TCK timing are in [`examples/mpfs_disco_kit/README.md`](examples/mpfs_disco_kit/README.md).
 
 ### RTL-level trend metric (Yosys, CI)
 
@@ -326,3 +329,4 @@ These are hierarchical Yosys primitive-cell counts after `proc`, `memory`, and `
 - **Author:** Leonardo Capossio - [bard0 design](https://www.bard0.com) - hello@bard0.com
 - **Based on:** SpaceWire Light by Joris van Rantwijk (2009-2013), preserved as [README.spacewire_light.md](README.spacewire_light.md).
 - **Credit-rule benches:** adapted from reproduction testbenches by Mohamed Ghonim (Portland State University), shared in [issue #7](https://github.com/lcapossio/spacewire_reloaded/issues/7).
+- **axidmaZero:** the DMA in the Verilog hardware examples is [axidmaZero](https://github.com/lcapossio/axidmaZero) (Apache-2.0), used unmodified as the `third_party/axidmaZero` submodule.

@@ -39,6 +39,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import axidmazero_gen  # noqa: E402  (the Verilog build's DMA headers)
 TCL = HERE / "build_mpfs.tcl"
 PROGRAM_TCL = HERE / "program_mpfs.tcl"
 # fpgacapZero (JTAG debug cores) is the submodule shared with the Arty example.
@@ -160,6 +162,8 @@ def main() -> int:
         if not (FCAPZ_RTL / "fcapz_debug_multi.v").is_file():
             missing.append("(fpgacapZero submodule: git submodule update --init "
                            "examples/arty_a7100t/fpgacapZero)")
+        if args.hdl == "verilog":
+            missing += [str(p) for p in axidmazero_gen.lite_sources() if not p.is_file()]
         if missing:
             raise SystemExit("ERROR: missing sources:\n  " + "\n  ".join(missing))
         print(f"[build] dry run ok: {libero}; would build {args.hdl} ({args.flow}) "
@@ -175,6 +179,8 @@ def main() -> int:
             print("[build] board programmed: LED1-LED4 all lit = self-check passed")
         return rc
 
+    if args.hdl == "verilog":
+        axidmazero_gen.generate_headers()
     # The Tcl deletes and recreates the project, so no stale report survives.
     rc = run_libero(libero, TCL,
                     [".", args.hdl, args.flow, outdir_rel.as_posix(),

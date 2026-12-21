@@ -3,7 +3,9 @@
 Hardware example for **SpaceWire Reloaded** on the Terasic DE25-Nano
 (Intel/Altera Agilex 5 E-series SoC FPGA, `A5EB013BB23BE4SR1`). A single
 `spw_axi_top` SpaceWire link runs in internal loopback. It is driven by the same
-`spw_loopback_axi` engine as the [Arty A7-100T example](../arty_a7100t/README.md),
+loopback engine as the [Arty A7-100T example](../arty_a7100t/README.md)
+(`spw_loopback_dma`, with the [axidmaZero](https://github.com/lcapossio/axidmaZero)
+host DMA, in the Verilog build; `spw_loopback_axi` in the VHDL build),
 and the link and self-check status is shown on the board LEDs. The design comes in
 **both Verilog and VHDL** and tests itself: no host is needed after programming.
 With a host, the same [fpgacapZero](https://github.com/lcapossio/fpgacapZero)
@@ -75,9 +77,12 @@ assigned in [`de25_nano_pins.tcl`](de25_nano_pins.tcl):
 | `tb/` | Board-level cocotb sim, Verilog (Icarus) and VHDL (GHDL), plus vendor-wrapper sim stubs |
 
 The loopback engine and the host scripts are shared with the Arty example
-([`../arty_a7100t/rtl/spw_loopback_axi.v`](../arty_a7100t/rtl/spw_loopback_axi.v) / `.vhd`),
-and so is the fpgacapZero submodule (`examples/arty_a7100t/fpgacapZero`, needed
-for the Quartus build: `git submodule update --init examples/arty_a7100t/fpgacapZero`).
+([`../arty_a7100t/rtl/spw_loopback_dma.v`](../arty_a7100t/rtl/spw_loopback_dma.v) for
+Verilog, [`../arty_a7100t/rtl/spw_loopback_axi.vhd`](../arty_a7100t/rtl/spw_loopback_axi.vhd)
+for VHDL; see the Arty [Host DMA](../arty_a7100t/README.md#host-dma-verilog-builds)
+section), and so are the fpgacapZero and axidmaZero submodules, needed for the
+Quartus build: `git submodule update --init examples/arty_a7100t/fpgacapZero
+third_party/axidmaZero` (axidmaZero for the Verilog build only).
 
 ## Vendor-specific parts
 
@@ -189,6 +194,7 @@ python examples/de25_nano/host_loopback_test.py --inject     # transmit-side err
 python examples/de25_nano/host_loopback_test.py --timecode   # TimeCode loopback
 python examples/de25_nano/host_loopback_test.py --eep        # EEP vs EOP round-trip
 python examples/de25_nano/host_loopback_test.py --loadfault  # fault under load + clean recovery
+python examples/de25_nano/host_loopback_test.py --dmarecover # Verilog (DMA) build: stalled-TX recovery, packet cuts
 python examples/de25_nano/host_loopback_test.py --stress 60  # back-to-back PRBS soak
 python examples/de25_nano/ela_capture_demo.py                # ELA capture of the D/S lines -> VCD
 ```
@@ -206,42 +212,49 @@ Results measured on the board are listed under [Hardware results](#hardware-resu
 
 ## FPGA resource usage and timing
 
-Test conditions (2026-12-14, core version 1.0.2, fpgacapZero main
-`211d70a`): Quartus Prime Pro
+Test conditions (VHDL build 2026-12-20, Verilog build 2026-12-21; core version 1.1.0, fpgacapZero main
+`211d70a`, axidmaZero `a00fd92` in the Verilog build; Quartus processors
+limited to 4): Quartus Prime Pro
 26.1, `A5EB013BB23BE4SR1` (DE25-Nano; device timing models Preliminary), full
 compile (synthesis, place and route, timing analysis), `clk` constrained at 50
 MHz and JTAG TCK (`altera_reserved_tck`) at 24 MHz, generic RX/TX front ends
 (`RXIMPL = TXIMPL = 0`), worst case across all timing corners. The design is
 fully constrained (no unconstrained clocks or ports), and both builds have no
-critical warnings.
+critical warnings. The Verilog build carries the host DMA (axidmaZero Lite,
+8 KiB buffer RAM, host bus), the VHDL build the `TXDATA`/`RXDATA`
+data-mover.
 
 Whole design (SpaceWire core, loopback engine, fcapz debug cores, reset logic):
 
 | Build | ALMs | Registers | RAM blocks (bits) | DSP / PLL | Pins | `clk` setup / hold slack | `clk` Fmax | TCK Fmax |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Verilog | 3,604 / 46,800 | 6,198 | 5 (86,016) | 0 / 0 | 7 | +13.645 / +0.026 ns | 157 MHz | 49.7 MHz |
-| VHDL | 3,579 / 46,800 | 6,172 | 5 (86,016) | 0 / 0 | 7 | +14.450 / +0.042 ns | 180 MHz | 49.7 MHz |
+| Verilog (DMA) | 4,785 / 46,800 | 7,816 | 11 (168,960) | 0 / 0 | 7 | +13.296 / +0.048 ns | 149 MHz | 49.7 MHz |
+| VHDL | 3,569 / 46,800 | 6,153 | 5 (86,016) | 0 / 0 | 7 | +14.838 / +0.032 ns | 194 MHz | 49.7 MHz |
 
 By entity (Quartus fitter per-entity table: "ALMs needed", dedicated logic registers, M20K blocks):
 
 | Entity | Verilog ALMs / registers / M20K | VHDL ALMs / registers / M20K |
 | --- | --- | --- |
-| SpaceWire core (`spw_axi_top`) | 224 / 342 / 2 | 231 / 346 / 2 |
-| Loopback engine (`spw_loopback_axi`) | 614 / 656 / 0 | 570 / 651 / 0 |
-| fcapz debug (`de25_debug`: ELA 16 x 1024, EIO, EJTAG-AXI) | 2,680 / 5,088 / 3 | 2,690 / 5,067 / 3 |
+| SpaceWire core (`spw_axi_top`) | 227 / 354 / 2 | 226 / 338 / 2 |
+| Loopback engine (Verilog `spw_loopback_dma`, VHDL `spw_loopback_axi`) | 1,741 / 2,246 / 6 | 574 / 652 / 0 |
+| of which `spw_loopback_axi` | 640 / 671 / 0 | 574 / 652 / 0 |
+| of which axidmaZero Lite (`axidmaz_lite_core`) | 835 / 1,203 / 2 | - |
+| of which buffer RAM, its AXI port and the host bus | 267 / 372 / 4 | - |
+| fcapz debug (`de25_debug`: ELA 16 x 1024, EIO, EJTAG-AXI) | 2,730 / 5,108 / 3 | 2,685 / 5,054 / 3 |
 
 The fcapz debug cores are most of the design. The SpaceWire core itself is about
 225 ALMs plus its two RX/TX FIFO RAMs. "ALMs needed" depends on how densely the
 fitter packs: the compile with fpgacapZero `552958c` needed about 3,200 ALMs
 for the debug cores. The register counts are the fitter's per-entity counts;
-the synthesis report gives 263 for the core and 4,841 for the debug cores.
+the synthesis report gives 263 for the core and 4,858 (Verilog) or 4,841 (VHDL)
+for the debug cores.
 Tables here before 2026-12-14 did not all count registers this way. Fmax is the Quartus restricted Fmax of the
-slowest corner. The critical `clk` path is the engine's register-read mux
-(`r_addr` -> `s_axi_rdata`) in the Verilog build, and a path inside the
-EJTAG-AXI bridge (burst length into its response FIFO) in the VHDL build. Quartus only
+slowest corner. The critical `clk` path in both builds runs from the
+reset synchronizer into a burst FIFO of the EJTAG-AXI bridge (the response
+FIFO in the Verilog build). Quartus only
 works to the 50 MHz requirement, so
 Fmax moves between compiles (earlier compiles of nearly the same design reached
-151 to 233 MHz). The fcapz async-FIFO Gray-pointer crossings meet their 8 ns
+149 to 233 MHz). The fcapz async-FIFO Gray-pointer crossings meet their 8 ns
 `set_max_skew` / `set_net_delay` bounds with at least 5.8 / 7.2 ns of slack. A full compile takes about 4.5 minutes on a 16-core machine
 (8 Quartus processors); synthesis alone takes about 1 minute.
 
@@ -258,23 +271,36 @@ resources and timing as then, on 2026-11-03 with fpgacapZero v0.5.1
 (`3e91813`), on 2026-11-04 with fpgacapZero main (`552958c`), on 2026-11-05
 with fpgacapZero main (`3f26e61`), and on 2026-11-09 with fpgacapZero main
 (`211d70a`, cores and host from the submodule), on 2026-12-12 with core
-version 1.0.1 from PR #8, on 2026-12-13, and on 2026-12-14 with core
-version 1.0.2, the builds whose resources and timing are listed above. Each
+version 1.0.1 from PR #8, on 2026-12-13, on 2026-12-14 with core version
+1.0.2, on 2026-12-20 with core version 1.1.0 and on 2026-12-21 (the builds
+whose resources and timing are listed above, the Verilog one with the host
+DMA). Each
 time `host_loopback_test.py` (basic,
 `--inject`, `--timecode`, `--eep`, `--loadfault`, `--stress 60` with 0
 PRBS/framing errors) and `ela_capture_demo.py` were run on each build: 14/14
 PASS. Since 2026-12-13 the basic check also reads the core `VERSION` back
 over AXI-Lite; on 2026-12-14 both builds returned `0x00010002` (1.0.2). That day the
 60-second soak looped back 3,488,917 (Verilog) and 3,488,960 (VHDL) packets,
-about 59.3M characters each, with 0 errors. The table below is from
-2026-10-12.
+about 59.3M characters each, with 0 errors. On 2026-12-20 both builds
+returned `0x00010100` (1.1.0). On the Verilog build the basic check read
+example version `0x00010256`, found axidmaZero (`AXDZ`) and looped a 5-byte
+and a 256-byte packet through the DMA and the buffer RAM; the VHDL build read
+`0x00010148` and used the `TXDATA`/`RXDATA` data-mover. The 60-second soaks
+looped back 3,492,220 (Verilog) and 3,491,183 (VHDL) packets, about 59.4M
+characters each, with 0 errors. On 2026-12-21 the checks ran without
+reprogramming between them (fcapz host from the submodule). The soaks looped
+back 3,489,300 (Verilog) and 3,488,857 (VHDL) packets with 0 errors. The
+Verilog build also passed `--dmarecover`: after the soaks the DMA bring-up
+discarded 125 stale packets, and the self-test and soft-reset cuts each
+delivered a 62-byte head, exactly the 62 bytes the engine RX FIFO held,
+closed with an EEP, and nothing else. The table below is from 2026-10-12.
 
 | Check | Result |
 | --- | --- |
 | LEDs after configuration | all four lit (bring-up, link, self-check done, passed) |
 | Identity / `CORE_ID` / `VERSION` / scratch | `SPWL`, `SPWR`, HDL fingerprint `V` / `H`, no aliasing at 0x100 (`VERSION` checked since 2026-12-13) |
 | Power-on self-check | 4 packets x (16 PRBS + EOP): TX = RX = 68, 0 errors |
-| Host data-mover | 5-byte packet + EOP looped back intact |
+| Host data-mover | 5-byte packet + EOP looped back intact (since 2026-12-20 through the DMA in the Verilog build, plus a 256-byte packet) |
 | EIO | `0x0F` (link, bring-up, done, pass) |
 | Error injection | freeze -> `errdisc`, invert D -> `erresc`; link drops and recovers, and the interrupted self-check re-runs with 0 errors |
 | TimeCodes | 4/4 round-tripped |

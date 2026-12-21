@@ -13,8 +13,10 @@
  *    STATUS so link state is visible to the host, LEDs and EIO;
  *  - owns the SpaceWire N-Char AXI-Stream TX/RX ports and drives them either
  *    from a fabric self-check pattern generator/checker (selftest mode, the
- *    reset default so the board self-tests with no host) or from host
- *    register accesses (data-mover mode).
+ *    reset default so the board self-tests with no host) or from the host
+ *    data path (data-mover mode): register accesses (TXDATA/RXDATA) when
+ *    HOST_DMA = 0, or an axidmaZero DMA's streams (the dma_tx_* / dma_rx_*
+ *    ports, see spw_loopback_dma.v) when HOST_DMA = 1.
  *
  * The host register map (AXI4 slave, byte offsets, 32-bit little-endian):
  *   0x00 EXAMPLE_ID  RO  ASCII "SPWL"
@@ -33,8 +35,10 @@
  *   0x14 SPW_COREID  RO  CORE_ID read back from spw_axi_top over AXI-Lite
  *   0x18 SPW_STATUS  RO  last raw spw_axi_top STATUS word polled
  *   0x1C TXDATA      WO  data-mover push: [7:0]=data [8]=tlast [9]=tuser(EEP)
+ *                        (ignored when HOST_DMA = 1)
  *   0x20 RXDATA      RO  data-mover pop:  [7:0]=data [8]=tlast [9]=tuser
  *                        [31]=valid (1 if a beat was returned, else FIFO empty)
+ *                        (reads 0 when HOST_DMA = 1)
  *   0x24 TXCOUNT     RO  N-Chars transmitted (self-check or data-mover)
  *   0x28 RXCOUNT     RO  N-Chars received
  *   0x2C ERRCOUNT    RO  self-check PRBS/framing mismatches
@@ -52,6 +56,8 @@
  *                          (mirrors spw_axi_top TIMECODE_RX, refreshed every poll)
  *   0x3C SPW_VERSION RO  VERSION read back from spw_axi_top over AXI-Lite
  *                        ([31:16] major, [15:8] minor, [7:0] patch)
+ *   0x40 EXAMPLE_CAPS RO [0] host data path is the DMA (HOST_DMA = 1); 0: the
+ *                        TXDATA/RXDATA registers
  *
  * spw error bits are visible in STATUS[11:8] and SPW_STATUS[11:8] (sticky). A
  * CTRL[2] soft_reset re-runs bring-up, which first W1C-clears the sticky errors
@@ -84,6 +90,24 @@
  * checks anything. A link drop during the flush returns to idle, and a fresh
  * run starts once the link is back. A link drop after the flush does not
  * abort the run: it carries on, and the checker judges whatever arrives.
+ *
+ * HOST_DMA = 1: a CTRL[0] change or a soft reset cuts the streams at once,
+ * without waiting for a packet boundary (an RX buffer may never be posted).
+ * A packet the cut leaves open is closed with an EEP, so the DMA never sees
+ * two packets joined: RX, the head already in the engine RX FIFO is
+ * delivered with an EEP (the RX stream drains to the DMA in both modes);
+ * TX, the rest of a DMA TX packet is taken from the stream and dropped
+ * through its TLAST (the transfer completes), and a packet left open in the
+ * core is closed with an EEP before the next owner transmits. The first
+ * clock of a new owner moves nothing for it. Back in data-mover mode, the
+ * rest of a packet the self-check was receiving is dropped through its end.
+ * A soft reset discards the beat in the TX holding register; a beat already
+ * offered to the core stays offered, the released core takes it and
+ * bring-up resets the core once more (M_STALE), so it is never sent. While
+ * the core reset is in progress the chars the core offers are dropped,
+ * including the beat its RX bridge keeps across the reset. Characters still
+ * on the wire reach the new owner: the self-check flushes them, the DMA can
+ * get a whole self-test packet that was already in flight.
  */
 
 `timescale 1ns/1ps
@@ -93,7 +117,8 @@ module spw_loopback_axi #(
     parameter [31:0] EXAMPLE_VER = 32'h00010156, // low byte 'V' = Verilog
     parameter [7:0]  LINK_TXDIVCNT = 8'd9,       // ~ sysfreq/(divcnt+1) run rate
     parameter [7:0]  SELFTEST_LEN  = 8'd16,      // PRBS data bytes per packet
-    parameter [7:0]  SELFTEST_PKTS = 8'd4        // back-to-back packets per run
+    parameter [7:0]  SELFTEST_PKTS = 8'd4,       // back-to-back packets per run
+    parameter integer HOST_DMA     = 0           // 1: data-mover mode uses dma_tx/dma_rx
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -157,6 +182,22 @@ module spw_loopback_axi #(
     output reg         s_axis_tready,
     input  wire        s_axis_tlast,
     input  wire [0:0]  s_axis_tuser,
+
+    // ---- Host data path streams (used when HOST_DMA = 1, else ignored) ----
+    // dma_tx: N-Chars to send (from the DMA's TX stream); the TLAST beat is
+    // the end marker, its data byte dropped, TUSER selecting EEP.
+    input  wire [7:0]  dma_tx_tdata,
+    input  wire        dma_tx_tvalid,
+    output wire        dma_tx_tready,
+    input  wire        dma_tx_tlast,
+    input  wire        dma_tx_tuser,
+    // dma_rx: received N-Chars (to the DMA's RX stream); the end marker is a
+    // final beat of its own (0x00 EOP, 0x01 EEP with TUSER).
+    output wire [7:0]  dma_rx_tdata,
+    output wire        dma_rx_tvalid,
+    input  wire        dma_rx_tready,
+    output wire        dma_rx_tlast,
+    output wire        dma_rx_tuser,
 
     // ---- Status sideband (EIO / LED / ELA) ----
     output wire        link_running,
@@ -225,6 +266,12 @@ module spw_loopback_axi #(
     wire rxfifo_empty = (rxfifo_wptr == rxfifo_rptr);
     wire rxfifo_full  = (rxfifo_wptr[RXFIFO_AW-1:0] == rxfifo_rptr[RXFIFO_AW-1:0]) &&
                         (rxfifo_wptr[RXFIFO_AW] != rxfifo_rptr[RXFIFO_AW]);
+    // s_axis_tready is registered and the FIFO write is one clock after the
+    // handshake, so a ready decided on this clock's level can still see three
+    // more beats land (the handshakes of the previous, this and the next
+    // clock): stop taking beats with three entries or fewer free.
+    wire [RXFIFO_AW:0] rxfifo_level = rxfifo_wptr - rxfifo_rptr;
+    wire rxfifo_afull = (rxfifo_level >= (1 << RXFIFO_AW) - 2);
     reg  rxfifo_push;
     reg  rxfifo_pop;
     reg  [9:0] rxfifo_wdata;   // beat captured at the RX handshake cycle
@@ -237,6 +284,78 @@ module spw_loopback_axi #(
     reg [9:0] dm_tx_beat;       // {tuser,tlast,tdata}
     reg       dm_tx_pending;
     reg       dm_tx_push;
+    reg [9:0] dm_tx_hold;       // beat waiting for the AXIS register
+
+    // ---- DMA builds: packets cut by a change of stream owner or a reset ----
+    // A cut is a CTRL[0] change (self-check <-> data mover) or a soft reset.
+    // A packet left open by a cut is closed with an EEP, so no two packets
+    // are ever spliced:
+    //  - RX FIFO: an EEP beat is queued behind the head already captured.
+    //  - Core RX: entering data-mover mode inside a packet, its rest is
+    //    dropped through its end; the self-check flushes on its own.
+    //  - DMA TX stream: the rest of a cut packet is taken and dropped
+    //    through its TLAST.
+    //  - Core TX: a packet left open is closed with an EEP before the next
+    //    owner transmits.
+    // The first clock of a new owner (cut_own) moves nothing for it: the
+    // stream registers still hold the old owner's decisions. A soft reset
+    // re-runs bring-up; from the reset clock until its core reset is over
+    // (cut_rst, crst_hold) nothing new is offered to the core by either
+    // owner, and the data mover drops what the core offers (the core RX
+    // bridge keeps a beat across the core reset). A TX beat stalled on the
+    // core when the reset came stays offered (AXIS): the released core
+    // takes it, and bring-up resets the core once more (M_STALE), whoever
+    // owns the stream by then, before the link can carry it. Register builds (HOST_DMA = 0)
+    // keep all of this at 0.
+    localparam DMA_CUTS = (HOST_DMA != 0);
+    reg  selftest_en_d;     // selftest_en_r one clock earlier
+    reg  rx_open;           // RX FIFO: last beat written was not a TLAST
+    reg  rx_cut;            // RX FIFO: an EEP may be owed to the open packet
+    reg  rx_accept;         // the RX READY now up was raised to capture
+    reg  rx_mid;            // core RX: last beat taken was not a TLAST
+    reg  rx_skip;           // core RX: drop beats through the next TLAST
+    reg  tx_open;           // core TX: last beat accepted was not a TLAST
+    reg  tx_close;          // core TX: close tx_open with an EEP first
+    reg  m_is_close;        // the beat on m_axis is such a closing EEP
+    reg  tx_stale;          // a TX beat was stalled on the core at the soft reset
+    reg  crst_again;        // bring-up re-runs the core reset for that beat
+    reg  dma_tx_mid;        // DMA TX stream: inside a packet
+    reg  dma_tx_drop;       // DMA TX stream: drop beats through TLAST
+    wire cut_own = DMA_CUTS && (selftest_en_r != selftest_en_d); // first clock of a new owner
+    wire cut_rst;           // soft reset restarts bring-up (DMA builds)
+    wire crst_hold;         // bring-up's core reset in progress (DMA builds)
+    wire tx_hold = crst_hold || cut_rst;
+    wire tx_close_eep = tx_close && tx_open && !m_axis_tvalid && !tx_hold;
+    wire s_take = s_axis_tvalid && s_axis_tready;
+    wire rx_mid_nx  = s_take ? !s_axis_tlast : rx_mid;
+    // rx_skip from the next clock: cleared by the core reset, set on entering
+    // data-mover mode inside a packet, else cleared by the packet's end.
+    wire rx_skip_nx = crst_hold ? 1'b0 :
+                      (cut_own && !selftest_en_r) ? rx_mid_nx :
+                      (rx_skip && !(s_take && s_axis_tlast));
+    wire rx_drop_nx = crst_hold || rx_skip_nx; // core RX beats taken and dropped
+
+
+    // Host data path: the TXDATA/RXDATA registers, or the DMA streams. The
+    // DMA streams move only in data-mover mode (selftest_en = 0); they use
+    // the same one-beat TX holding register and RX FIFO as the registers.
+    // The RX FIFO drains to the DMA in either mode (it holds only data-mover
+    // traffic and the EEPs that close cut packets), so TVALID is never
+    // withdrawn before its handshake.
+    wire       dma_mode     = (HOST_DMA != 0) && !selftest_en_r;
+    assign dma_tx_tready    = (HOST_DMA != 0) &&
+                              (dma_tx_drop || (dma_mode && !dm_tx_pending && !tx_close &&
+                                               !tx_hold && !cut_own));
+    wire       dma_tx_take  = dma_tx_tvalid && dma_tx_tready;
+    wire       dma_tx_mid_nx = dma_tx_take ? !dma_tx_tlast : dma_tx_mid;
+    wire       host_tx_push = (HOST_DMA != 0) ? (dma_tx_take && !dma_tx_drop) : dm_tx_push;
+    wire [9:0] host_tx_beat = (HOST_DMA != 0) ? {dma_tx_tuser, dma_tx_tlast, dma_tx_tdata}
+                                              : dm_tx_beat;
+    assign dma_rx_tvalid    = (HOST_DMA != 0) && !rxfifo_empty;
+    assign dma_rx_tdata     = rxfifo_dout[7:0];
+    assign dma_rx_tlast     = rxfifo_dout[8];
+    assign dma_rx_tuser     = rxfifo_dout[9];
+    wire       rxfifo_take  = (HOST_DMA != 0) ? (dma_rx_tvalid && dma_rx_tready) : rxfifo_pop;
 
     // ====================================================================
     // AXI-Lite master bring-up + status poll FSM.
@@ -268,12 +387,19 @@ module spw_loopback_axi #(
         M_TC_TX_AW  = 5'd15,    // write spw TIMECODE_TX (send the time-code)
         M_TC_TX_B   = 5'd16,
         M_TCRX_R    = 5'd17,    // read spw TIMECODE_RX, mirror into spw_tc_rx_r
-        M_VER_R     = 5'd18;    // read spw VERSION into spw_version_r
+        M_VER_R     = 5'd18,    // read spw VERSION into spw_version_r
+        M_STALE     = 5'd19;    // DMA builds: core takes a stale TX beat, reset again
     reg [4:0] mstate;
     wire rd_ok = (m_axil_rresp == 2'b00);
     wire wr_ok = (m_axil_bresp == 2'b00);
     assign soft_reset_go = (soft_reset_pulse || soft_reset_pending) &&
                            (mstate == M_STAT_AR);
+    assign cut_rst   = DMA_CUTS && soft_reset_go;
+    // From the restart until the write that takes the core out of reset is
+    // acknowledged: a beat the core takes then is flushed or lost.
+    assign crst_hold = DMA_CUTS && (mstate == M_RST || mstate == M_CRST_AW ||
+                                    mstate == M_CRST_B || mstate == M_CTRL_AW ||
+                                    mstate == M_CTRL_B || mstate == M_STALE);
     reg       errclr_pending;   // clear sticky spw errors once after link is up
 
     always @(posedge clk) begin
@@ -296,11 +422,14 @@ module spw_loopback_axi #(
             spw_tc_rx_r    <= 32'd0;
             tc_send_pending<= 1'b0;
             soft_reset_pending <= 1'b0;
+            tx_stale       <= 1'b0;
+            crst_again     <= 1'b0;
         end else begin
             case (mstate)
                 M_RST: begin
                     errclr_pending <= 1'b1;  // clear sticky errors once link is up
-                    axil_err_r     <= 1'b0;  // each bring-up starts fault-free
+                    if (!crst_again)         // each bring-up starts fault-free
+                        axil_err_r <= 1'b0;  // (not its automatic M_STALE retry)
                     // assert spw core reset first: flushes the core RX FIFO and
                     // AXIS bridges so a recovery after a mid-stream error starts
                     // from a clean datapath (no stale buffered N-Chars).
@@ -351,14 +480,34 @@ module spw_loopback_axi #(
                     end
                 end
                 M_CTRL_B: begin
-                    if (m_axil_bvalid) begin
+                    // DMA builds: a TX beat stalled on the core when the soft
+                    // reset came stays offered (nothing new reaches m_axis
+                    // until the core reset is over), and the core takes it as
+                    // soon as the write releasing it lands: reset the core
+                    // again (M_STALE), whoever owns the stream now (the owner
+                    // can change before the link restarts).
+                    if (m_axil_bvalid && tx_stale) begin
                         m_axil_bready  <= 1'b0;
+                        tx_stale       <= 1'b0;
+                        crst_again     <= 1'b1;
+                        mstate         <= M_STALE;
+                    end else if (m_axil_bvalid) begin
+                        m_axil_bready  <= 1'b0;
+                        crst_again     <= 1'b0;
                         m_axil_awaddr  <= SPW_REG_TXDIVCNT;
                         m_axil_wdata   <= {24'd0, LINK_TXDIVCNT};
                         m_axil_awvalid <= 1'b1;
                         m_axil_wvalid  <= 1'b1;
                         mstate         <= M_DIV_AW;
                     end
+                end
+                M_STALE: begin
+                    // The core is out of reset and has taken (or takes now)
+                    // the TX beat that was stalled at the soft reset; the
+                    // link needs tens of microseconds to start, so it is
+                    // still unsent when the core is reset once more.
+                    if (!m_axis_tvalid)
+                        mstate <= M_RST;
                 end
                 M_DIV_AW: begin
                     if (m_axil_awready) m_axil_awvalid <= 1'b0;
@@ -499,6 +648,7 @@ module spw_loopback_axi #(
             // (last non-blocking write wins).
             if (soft_reset_go) begin
                 soft_reset_pending <= 1'b0;
+                tx_stale           <= DMA_CUTS && m_axis_tvalid && !m_axis_tready;
                 mstate             <= M_RST;
                 bringup_done_r     <= 1'b0;
                 m_axil_arvalid     <= 1'b0;
@@ -565,14 +715,26 @@ module spw_loopback_axi #(
             s_axis_tready   <= 1'b0;
             rxfifo_push     <= 1'b0;
             dm_tx_pending   <= 1'b0;
+            dm_tx_hold      <= 10'd0;
+            selftest_en_d   <= 1'b1;
+            tx_open         <= 1'b0;
+            tx_close        <= 1'b0;
+            dma_tx_mid      <= 1'b0;
+            dma_tx_drop     <= 1'b0;
+            m_is_close      <= 1'b0;
+            rx_accept       <= 1'b0;
+            rx_mid          <= 1'b0;
+            rx_skip         <= 1'b0;
         end else begin
-            rxfifo_push <= 1'b0;
+            rxfifo_push   <= 1'b0;
+            selftest_en_d <= selftest_en_r;
 
             // ----- TX path -----
             if (selftest_en_r) begin
                 dm_tx_pending <= 1'b0;
                 // ---- Self-check transmitter ----
                 s_axis_tready <= 1'b1; // checker always accepts RX
+                rx_accept     <= !DMA_CUTS; // ... into the checker, never the FIFO
                 case (tstate)
                     T_IDLE: begin
                         // AXI-Stream: never retract a beat. The last beat of
@@ -581,8 +743,16 @@ module spw_loopback_axi #(
                         // run then discards it on the RX side.
                         if (!m_axis_tvalid || m_axis_tready)
                             m_axis_tvalid <= 1'b0;
-                        if ((!m_axis_tvalid || m_axis_tready) &&
-                            bringup_done_r && link_running &&
+                        if (tx_close_eep) begin
+                            // DMA builds: close the packet the data mover
+                            // left open before the run transmits.
+                            m_axis_tdata  <= 8'd0;
+                            m_axis_tlast  <= 1'b1;
+                            m_axis_tuser  <= 1'b1;
+                            m_axis_tvalid <= 1'b1;
+                            m_is_close    <= 1'b1;
+                        end else if ((!m_axis_tvalid || m_axis_tready) &&
+                            !tx_close && !cut_own && bringup_done_r && link_running &&
                             (selftest_start_pulse || !selftest_done_r)) begin
                             tx_idx          <= 8'd0;
                             exp_idx         <= 8'd0;
@@ -706,6 +876,14 @@ module spw_loopback_axi #(
                     tstate          <= T_IDLE;
                     check_active    <= 1'b0;
                 end
+                // DMA builds: from a soft reset until the core reset is over
+                // nothing new is offered to the core, so the only beat the
+                // released core can take is one stalled at the reset
+                // (tx_stale). A beat taken on the reset clock is not
+                // replaced, and none is started on it (the first T_DATA
+                // clock offers its first byte with TVALID still low).
+                if (cut_rst && (!m_axis_tvalid || m_axis_tready))
+                    m_axis_tvalid <= 1'b0;
                 if (selftest_start_pulse)
                     selftest_done_r <= 1'b0;
             end else begin
@@ -715,45 +893,123 @@ module spw_loopback_axi #(
                 // self-check always starts a fresh (flushed) run from T_IDLE.
                 tstate          <= T_IDLE;
                 check_active    <= 1'b0;
-                // TX: drain the one-beat holding register into AXIS.
-                if (dm_tx_pending && !m_axis_tvalid) begin
-                    m_axis_tdata  <= dm_tx_beat[7:0];
-                    m_axis_tlast  <= dm_tx_beat[8];
-                    m_axis_tuser  <= dm_tx_beat[9];
+                // TX: close a packet a cut left open (DMA builds), else drain
+                // the one-beat holding register into AXIS.
+                if (tx_close_eep) begin
+                    m_axis_tdata  <= 8'd0;
+                    m_axis_tlast  <= 1'b1;
+                    m_axis_tuser  <= 1'b1;
+                    m_axis_tvalid <= 1'b1;
+                    m_is_close    <= 1'b1;
+                end else if (dm_tx_pending && !m_axis_tvalid && !tx_close && !tx_hold) begin
+                    m_axis_tdata  <= dm_tx_hold[7:0];
+                    m_axis_tlast  <= dm_tx_hold[8];
+                    m_axis_tuser  <= dm_tx_hold[9];
                     m_axis_tvalid <= 1'b1;
                 end
                 if (m_axis_tvalid && m_axis_tready) begin
                     m_axis_tvalid <= 1'b0;
-                    txcount_r     <= txcount_r + 1'b1;
-                    dm_tx_pending <= 1'b0;
+                    if (!m_is_close) begin       // a closing EEP is not host data
+                        txcount_r     <= txcount_r + 1'b1;
+                        dm_tx_pending <= 1'b0;
+                    end
                 end
                 // RX: capture into FIFO whenever space allows. Latch the beat
                 // at the handshake cycle so the FIFO write (next cycle) uses the
                 // correct data, not the following beat.
-                s_axis_tready <= !rxfifo_full;
-                if (s_axis_tvalid && s_axis_tready) begin
+                // DMA builds: a beat is captured only if READY was raised to
+                // capture it (rx_accept); READY raised otherwise takes beats
+                // and drops them:
+                //  - while the core is being reset: its RX bridge keeps a
+                //    beat across the core reset (spw_axis_rx), and that char
+                //    of the cut packet must not start a packet of its own.
+                //    The link restarts tens of microseconds after the reset
+                //    is released, so no new char arrives in this window.
+                //  - the rest of a packet the self-check was receiving when
+                //    data-mover mode came back (rx_skip).
+                // READY set by the self-check (first data-mover clock) never
+                // captures. No new beat is captured while an EEP may be owed
+                // to the FIFO's open packet.
+                rx_accept     <= !DMA_CUTS || (!rx_drop_nx && !rxfifo_afull &&
+                                               !rx_cut && !cut_rst);
+                s_axis_tready <= (DMA_CUTS && rx_drop_nx) ||
+                                 (!rxfifo_afull && !rx_cut && !cut_rst);
+                if (s_take && rx_accept) begin
                     rxfifo_push  <= 1'b1;
                     rxfifo_wdata <= {s_axis_tuser[0], s_axis_tlast, s_axis_tdata};
                     rxcount_r    <= rxcount_r + 1'b1;
                 end
                 // A new host push wins over a same-cycle drain (rare for a
                 // slow JTAG host that writes one beat at a time).
-                if (dm_tx_push) dm_tx_pending <= 1'b1;
+                if (host_tx_push) begin
+                    dm_tx_pending <= 1'b1;
+                    dm_tx_hold    <= host_tx_beat;
+                end
+            end
+
+            // ----- DMA builds: packet state across cuts -----
+            if (DMA_CUTS) begin
+                // The core reset empties the core: the write that asserts it
+                // has landed when its B arrives (the core takes no beat
+                // until the next write releases it).
+                if (m_axis_tvalid && m_axis_tready)
+                    tx_open <= !m_axis_tlast;
+                if (mstate == M_CRST_B && m_axil_bvalid)
+                    tx_open <= 1'b0;
+                if (cut_own || cut_rst)
+                    tx_close <= 1'b1;
+                else if (tx_close && !tx_open && !m_axis_tvalid && !crst_hold)
+                    tx_close <= 1'b0;
+                if (m_axis_tvalid && m_axis_tready)
+                    m_is_close <= 1'b0;
+                // A TLAST taken on the clock of a cut ends the packet: the
+                // decision uses the stream state after this clock's beat.
+                dma_tx_mid <= dma_tx_mid_nx;
+                if ((cut_own || cut_rst) && dma_tx_mid_nx)
+                    dma_tx_drop <= 1'b1;
+                else if (dma_tx_drop && dma_tx_take && dma_tx_tlast)
+                    dma_tx_drop <= 1'b0;
+                // Core RX packet state: entering data-mover mode inside a
+                // packet drops its rest. The core reset ends any packet.
+                rx_mid  <= rx_mid_nx && !crst_hold;
+                rx_skip <= rx_skip_nx;
+                // A soft reset discards the beat in the holding register. A
+                // beat already offered to the core stays offered (AXIS); the
+                // released core takes it and bring-up resets the core again
+                // (M_STALE), so it is never sent.
+                if (cut_rst)
+                    dm_tx_pending <= 1'b0;
             end
         end
     end
 
     // ---- RX FIFO pointer maintenance ----
+    // DMA builds: after a cut into self-check mode or a soft reset, once no
+    // beat is still on its way into the FIFO, an open packet gets an EEP beat
+    // ({tuser, tlast, 0x01}, as the core delivers one) as soon as it fits.
+    wire rx_quiet = !rxfifo_push && !(s_take && rx_accept && !selftest_en_r);
+    wire rx_eep   = rx_cut && rx_quiet && rx_open && !rxfifo_full;
     always @(posedge clk) begin
         if (rst) begin
             rxfifo_wptr <= 0;
             rxfifo_rptr <= 0;
+            rx_open     <= 1'b0;
+            rx_cut      <= 1'b0;
         end else begin
             if (rxfifo_push && !rxfifo_full) begin
                 rxfifo_mem[rxfifo_wptr[RXFIFO_AW-1:0]] <= rxfifo_wdata;
                 rxfifo_wptr <= rxfifo_wptr + 1'b1;
+                rx_open     <= DMA_CUTS && !rxfifo_wdata[8];
+            end else if (rx_eep) begin
+                rxfifo_mem[rxfifo_wptr[RXFIFO_AW-1:0]] <= 10'h301;
+                rxfifo_wptr <= rxfifo_wptr + 1'b1;
+                rx_open     <= 1'b0;
             end
-            if (rxfifo_pop && !rxfifo_empty) begin
+            if ((cut_own && selftest_en_r) || cut_rst)
+                rx_cut <= 1'b1;
+            else if (rx_cut && rx_quiet && (!rx_open || !rxfifo_full))
+                rx_cut <= 1'b0;
+            if (rxfifo_take && !rxfifo_empty) begin
                 rxfifo_rptr <= rxfifo_rptr + 1'b1;
             end
         end
@@ -822,8 +1078,10 @@ module spw_loopback_axi #(
                                 end
                             end
                             8'h1C: begin // TXDATA push (data-mover)
-                                dm_tx_beat <= s_axi_wdata[9:0];
-                                dm_tx_push <= 1'b1;
+                                if (HOST_DMA == 0) begin
+                                    dm_tx_beat <= s_axi_wdata[9:0];
+                                    dm_tx_push <= 1'b1;
+                                end
                             end
                             8'h34: begin // ERRINJ (internal-loopback error inject)
                                 if (s_axi_wstrb[0]) errinj_r <= s_axi_wdata[1:0];
@@ -879,7 +1137,7 @@ module spw_loopback_axi #(
                                    selftest_busy_r, link_running};
                 8'h14: reg_read = spw_coreid_r;
                 8'h18: reg_read = spw_status_r;
-                8'h20: reg_read = rxfifo_empty ? 32'd0
+                8'h20: reg_read = (HOST_DMA != 0 || rxfifo_empty) ? 32'd0
                                   : {1'b1, 21'd0, rxfifo_dout[9], rxfifo_dout[8], rxfifo_dout[7:0]};
                 8'h24: reg_read = txcount_r;
                 8'h28: reg_read = rxcount_r;
@@ -888,6 +1146,7 @@ module spw_loopback_axi #(
                 8'h34: reg_read = {30'd0, errinj_r};  // error-injection control
                 8'h38: reg_read = spw_tc_rx_r;        // received time-code mirror
                 8'h3C: reg_read = spw_version_r;      // SpaceWire VERSION readback
+                8'h40: reg_read = {31'd0, HOST_DMA != 0}; // EXAMPLE_CAPS
                 default: reg_read = 32'd0;
             endcase
         end
@@ -919,7 +1178,7 @@ module spw_loopback_axi #(
                         s_axi_rvalid  <= 1'b1;
                         s_axi_rlast   <= (s_axi_arlen == 8'd0);
                         // Pop RX FIFO once per RXDATA read that returns data.
-                        if ((s_axi_araddr[31:8] == 24'd0) &&
+                        if ((HOST_DMA == 0) && (s_axi_araddr[31:8] == 24'd0) &&
                             (s_axi_araddr[7:0] == 8'h20) && !rxfifo_empty)
                             rxfifo_pop <= 1'b1;
                         r_state <= R_DATA;
@@ -937,7 +1196,7 @@ module spw_loopback_axi #(
                             r_len       <= r_len - 8'd1;
                             s_axi_rdata <= reg_read(r_addr + 32'd4);
                             s_axi_rlast <= (r_len == 8'd1);
-                            if (((r_addr + 32'd4) == 32'h20) && !rxfifo_empty)
+                            if ((HOST_DMA == 0) && ((r_addr + 32'd4) == 32'h20) && !rxfifo_empty)
                                 rxfifo_pop <= 1'b1;
                         end
                     end

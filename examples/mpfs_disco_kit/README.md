@@ -2,9 +2,11 @@
 
 Hardware example for **SpaceWire Reloaded** on the Microchip PolarFire SoC
 Discovery Kit (MPFS-DISCO-KIT, `MPFS095T-1FCSG325E`). A single `spw_axi_top`
-SpaceWire link runs in internal loopback, driven by the same
-`spw_loopback_axi` engine as the [Arty A7-100T](../arty_a7100t/README.md) and
-[DE25-Nano](../de25_nano/README.md) examples, and the link and self-check
+SpaceWire link runs in internal loopback, driven by the same loopback engine
+as the [Arty A7-100T](../arty_a7100t/README.md) and
+[DE25-Nano](../de25_nano/README.md) examples (`spw_loopback_dma`, with the
+[axidmaZero](https://github.com/lcapossio/axidmaZero) host DMA, in the Verilog
+build; `spw_loopback_axi` in the VHDL build), and the link and self-check
 status is shown on the board LEDs. The design comes in **both Verilog and
 VHDL**, uses the FPGA fabric only (the MSS, the RISC-V processor subsystem, is
 left unconfigured) and tests itself: no host is needed after programming. With
@@ -97,10 +99,14 @@ fpgacapZero `mpfs_disco_kit` example; assigned in
 | `tb/` | Board-level cocotb sim, Verilog (Icarus) and VHDL (GHDL), plus the vendor-wrapper sim stubs |
 
 The loopback engine and the host scripts are shared with the Arty example
-([`../arty_a7100t/rtl/spw_loopback_axi.v`](../arty_a7100t/rtl/spw_loopback_axi.v) / `.vhd`),
-and so is the fpgacapZero submodule (`examples/arty_a7100t/fpgacapZero`,
-needed for the Libero build:
-`git submodule update --init examples/arty_a7100t/fpgacapZero`).
+([`../arty_a7100t/rtl/spw_loopback_dma.v`](../arty_a7100t/rtl/spw_loopback_dma.v) for
+Verilog, [`../arty_a7100t/rtl/spw_loopback_axi.vhd`](../arty_a7100t/rtl/spw_loopback_axi.vhd)
+for VHDL; see the Arty [Host DMA](../arty_a7100t/README.md#host-dma-verilog-builds)
+section), and so are the fpgacapZero and axidmaZero submodules, needed for the
+Libero build: `git submodule update --init examples/arty_a7100t/fpgacapZero
+third_party/axidmaZero` (axidmaZero for the Verilog build only). Synplify
+finds the axidmaZero headers through an include path that `build_mpfs.tcl`
+sets.
 
 ## Vendor-specific parts
 
@@ -248,6 +254,7 @@ python examples/mpfs_disco_kit/host_loopback_test.py --inject     # transmit-sid
 python examples/mpfs_disco_kit/host_loopback_test.py --timecode   # TimeCode loopback
 python examples/mpfs_disco_kit/host_loopback_test.py --eep        # EEP vs EOP round-trip
 python examples/mpfs_disco_kit/host_loopback_test.py --loadfault  # fault under load + clean recovery
+python examples/mpfs_disco_kit/host_loopback_test.py --dmarecover # Verilog (DMA) build: stalled-TX recovery, packet cuts
 python examples/mpfs_disco_kit/host_loopback_test.py --stress 60  # back-to-back PRBS soak
 python examples/mpfs_disco_kit/ela_capture_demo.py                # ELA capture of the D/S lines -> VCD
 ```
@@ -264,11 +271,16 @@ DE25-Nano):
 
 ## FPGA resource usage and timing
 
-Full design (`spw_axi_top`, the `spw_loopback_axi` engine, the fcapz debug
-cores and the reset logic, with I/O), Libero SoC 2025.2 (Synplify Pro
-synthesis), `MPFS095T-1FCSG325E` (speed grade -1, core voltage 1.0 V, extended
-temperature range), built on 2026-12-14 from core version 1.0.2 with
-fpgacapZero main (`211d70a`).
+Full design (`spw_axi_top`, the loopback engine, the fcapz debug cores and
+the reset logic, with I/O), Libero SoC 2025.2 (Synplify Pro synthesis),
+`MPFS095T-1FCSG325E` (speed grade -1, core voltage 1.0 V, extended
+temperature range), built from core version 1.1.0 (VHDL on 2026-12-20,
+Verilog on 2026-12-21) with
+fpgacapZero main (`211d70a`). The Verilog build carries the host DMA
+(axidmaZero `a00fd92` Lite, the 8 KiB buffer RAM and the host bus); the VHDL
+build keeps the `TXDATA`/`RXDATA` data-mover. Against the 2026-12-14 register
+build (core version 1.0.2), the DMA adds about 2,620 4LUTs, 1,590 DFFs, 2 uSRAM
+and 5 LSRAM (4 of them the buffer RAM).
 `clk` is constrained at 50 MHz and JTAG TCK at 6 MHz; the design is fully
 constrained (the TCK/`clk` crossings are bounded, see below). Slack is the
 worst case over SmartTime's three multi-corner conditions (`slow_lv_ht`,
@@ -278,25 +290,29 @@ register-to-register setup slack (`1 / (20 ns - slack)`, slowest corner).
 
 | Source | 4LUT | DFF | uSRAM | LSRAM | Math | Globals | `clk` setup / hold slack @ 50 MHz | TCK setup / hold slack @ 6 MHz | `clk` Fmax |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Verilog | 4,940 / 93,516 | 3,694 | 15 | 5 | 0 | 2 | +13.122 / +0.004 ns | +13.759 / +0.069 ns | 194 MHz |
-| VHDL | 4,888 / 93,516 | 3,686 | 15 | 5 | 0 | 2 | +13.116 / +0.049 ns | +13.753 / +0.066 ns | 192 MHz |
+| Verilog (DMA) | 7,565 / 93,516 | 5,280 | 17 | 10 | 0 | 2 | +13.116 / +0.036 ns | +13.832 / +0.072 ns | 178 MHz |
+| VHDL | 4,958 / 93,516 | 3,686 | 15 | 5 | 0 | 2 | +12.826 / +0.067 ns | +13.858 / +0.072 ns | 200 MHz |
 
 Per block (from Libero's hierarchical resource report, LUT and DFF include
 the RAM interface logic):
 
 | Block | Verilog 4LUT / DFF / uSRAM / LSRAM | VHDL 4LUT / DFF / uSRAM / LSRAM |
 | --- | ---: | ---: |
-| `u_spw` (`spw_axi_top`, generic configuration) | 558 / 337 / 0 / 2 | 567 / 337 / 0 / 2 |
-| `u_engine` (`spw_loopback_axi`) | 952 / 566 / 1 / 0 | 931 / 558 / 1 / 0 |
-| `u_debug` (fcapz ELA, EIO, EJTAG-AXI, `UJTAG` decode) | 3,421 / 2,781 / 14 / 3 | 3,381 / 2,781 / 14 / 3 |
-| top-level reset and I/O (plus the `INIT` block) | 9 / 10 / 0 / 0 | 9 / 10 / 0 / 0 |
+| `u_spw` (`spw_axi_top`, generic configuration) | 556 / 337 / 0 / 2 | 575 / 337 / 0 / 2 |
+| `u_engine` (Verilog `spw_loopback_dma`, VHDL `spw_loopback_axi`) | 3,607 / 2,177 / 4 / 5 | 949 / 558 / 1 / 0 |
+| of which `spw_loopback_axi` | 1,038 / 629 / 1 / 0 | 949 / 558 / 1 / 0 |
+| of which axidmaZero Lite (`axidmaz_lite_core`) | 1,956 / 1,107 / 3 / 1 | - |
+| of which buffer RAM, its AXI port and the host bus | 613 / 441 / 0 / 4 | - |
+| `u_debug` (fcapz ELA, EIO, EJTAG-AXI, `UJTAG` decode) | 3,389 / 2,756 / 13 / 3 | 3,425 / 2,781 / 14 / 3 |
+| top-level reset and I/O (plus the `INIT` block) | 13 / 10 / 0 / 0 | 9 / 10 / 0 / 0 |
 
 As on the other boards, most of the area is the debug infrastructure; the
 SpaceWire core is about 560 LUTs plus its two FIFO RAMs (LSRAM). The setup
 slack per clock in the first table is set by the bounded TCK/`clk` crossings
-(16 ns budget), not by logic inside one domain; inside `clk` the worst path is
-the engine's register-read mux. Libero closes timing to the 50 MHz
-requirement only, so Fmax varies between builds (194 and 192 MHz here).
+(16 ns budget), not by logic inside one domain. Inside `clk` the worst path is
+the engine's register-read mux in both builds. Libero closes timing to the
+50 MHz requirement only, so Fmax varies between builds (187 and 200 MHz here,
+194 and 192 MHz in the 2026-12-14 register builds).
 
 **Clock-domain crossings.** The fcapz cores cross between TCK and `clk`
 through synchronizers and Gray-pointer async FIFOs. `mpfs_disco_kit.sdc`
@@ -316,13 +332,26 @@ main (`211d70a`, cores and host installed from the submodule) and Libero SoC
 `host_loopback_test.py` run programs the board first (`build.py
 --program-only`); `ela_capture_demo.py` runs straight after the soak, without
 reprogramming. The Verilog and VHDL builds gave the same results: all 14 runs
-passed (7 per build). On 2026-12-13 (core version 1.0.1, PR #8) and on
-2026-12-14 the builds passed all seven checks again per HDL (14/14 each
-day). On 2026-12-14, with the core version 1.0.2 builds listed above, the
-basic check read the core `VERSION` back over AXI-Lite as `0x00010002`
-(1.0.2) in both HDLs, and the
-60-second soaks looped back 3,482,186 (Verilog) and 3,482,191 (VHDL) packets,
-about 59.2M characters each, with 0 errors. The table lists the 2026-11-09 measurements.
+passed (7 per build). On 2026-12-13 (core version 1.0.1, PR #8), on
+2026-12-14, on 2026-12-20 and on 2026-12-21 the builds passed all seven checks
+again per HDL (14/14 each day). On 2026-12-14, with core version 1.0.2, the basic check read
+the core `VERSION` back over AXI-Lite as `0x00010002` (1.0.2) in both HDLs,
+and the 60-second soaks looped back 3,482,186 (Verilog) and 3,482,191 (VHDL)
+packets, about 59.2M characters each, with 0 errors. On 2026-12-20, with the
+core version 1.1.0 builds listed above (Verilog with the host DMA), both HDLs
+read `0x00010100` (1.1.0). On the Verilog build the basic check read example
+version `0x00010256`, found axidmaZero (`AXDZ`) and looped a 5-byte and a
+256-byte packet through the DMA and the buffer RAM; the VHDL build read
+`0x00010148` and used the `TXDATA`/`RXDATA` data-mover. The 60-second soaks
+looped back 3,482,220 (Verilog) and 3,482,201 (VHDL) packets, about 59.2M
+characters each, with 0 errors. On 2026-12-21 (Verilog rebuilt, VHDL as on
+2026-12-20; each build programmed once, the later checks with
+`--no-program`, fcapz host from the submodule) the soaks looped back 3,482,153 (Verilog) and 3,482,175 (VHDL)
+packets with 0 errors. The Verilog build also passed `--dmarecover`: the DMA
+bring-up discarded 124 stale packets, and the self-test and soft-reset cuts
+each delivered a 62-byte head, exactly the 62 bytes the engine RX FIFO held,
+closed with an EEP, and nothing else. The table lists the 2026-11-09
+measurements.
 
 | Check | Result |
 | --- | --- |
@@ -330,7 +359,7 @@ about 59.2M characters each, with 0 errors. The table lists the 2026-11-09 measu
 | Reset after reprogramming | `SCRATCH` and `CTRL` back to their reset values, fresh self-check, also when the same bitstream is reprogrammed |
 | Identity / `CORE_ID` / `VERSION` / scratch | `SPWL`, `SPWR`, HDL fingerprint `V` / `H`, no aliasing at 0x100 (`VERSION` checked since 2026-12-13) |
 | Power-on self-check | 4 packets x (16 PRBS + EOP): TX = RX = 68, 0 errors |
-| Host data-mover | 5-byte packet + EOP looped back intact |
+| Host data-mover | 5-byte packet + EOP looped back intact (since 2026-12-20 through the DMA in the Verilog build, plus a 256-byte packet) |
 | EIO | `0x0F` (link, bring-up, done, pass) |
 | Error injection | freeze -> `errdisc`, invert D -> `errpar` (`erresc` on the DE25-Nano); link drops and recovers, and the interrupted self-check re-runs with 0 errors |
 | TimeCodes | 4/4 round-tripped |

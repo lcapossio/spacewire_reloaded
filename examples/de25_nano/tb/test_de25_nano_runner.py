@@ -17,6 +17,10 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# By file location, not as a package: an installed package named "scripts"
+# must not shadow the repo's.
+sys.path.insert(0, str(ROOT / "scripts"))
+import axidmazero_gen  # noqa: E402
 from tests.cocotb.cocotb_runner import run_ghdl, run_icarus  # noqa: E402
 
 RTL = [
@@ -63,10 +67,12 @@ VHDL_RTL = [
 
 def test_spw_de25_nano_verilog():
     test_dir = Path(__file__).resolve().parent
+    axidmazero_gen.generate_headers()   # the Verilog top's DMA (spw_loopback_dma)
     run_icarus(
         top="spw_de25_nano_top",
         test_module="de25_nano_cocotb",
-        verilog_sources=[ROOT / p for p in RTL],
+        verilog_sources=[*(ROOT / p for p in RTL), *axidmazero_gen.dma_sources()],
+        include_dirs=tuple(axidmazero_gen.include_dirs()),
         test_dir=test_dir,
         build_dir=ROOT / "build" / "cocotb" / "spw_de25_nano_verilog",
     )

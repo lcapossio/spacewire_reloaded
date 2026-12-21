@@ -16,6 +16,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      # The example DMA builds lint axidmaZero (its own submodules are not needed)
+      - name: Fetch the axidmaZero submodule
+        run: git submodule update --init third_party/axidmaZero
+
       - name: Install HDL tools
         run: |
           sudo apt-get update

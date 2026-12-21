@@ -172,6 +172,13 @@ def cmd_vivado(args: argparse.Namespace) -> None:
         if not submodule.is_dir():
             missing.append("fpgacapZero submodule (git submodule update --init "
                            "examples/arty_a7100t/fpgacapZero)")
+        if args.hdl == "verilog":
+            dma = ROOT / "third_party" / "axidmaZero"
+            if not (dma / "scripts" / "gen_abi.py").is_file():
+                missing.append("axidmaZero submodule (git submodule update --init "
+                               "third_party/axidmaZero)")
+            if sys.version_info < (3, 11):
+                missing.append("Python 3.11+ (axidmaZero header generation uses tomllib)")
         if not example_build.is_file():
             missing.append(str(example_build))
         if missing:
