@@ -235,8 +235,11 @@ git submodule update --init third_party/fpgacapZero third_party/axidmaZero
 ```
 
 The fpgacapZero submodule used to live at `examples/arty_a7100t/fpgacapZero`.
-In a clone made before the move, run `git submodule sync` and then the
-command above after pulling, and delete the old folder if it is still there.
+In a clone made before the move, run the command above after pulling. Git
+leaves the old folder behind as untracked files. Run
+`git -C examples/arty_a7100t/fpgacapZero status` first and keep any local
+work, then delete the folder. If you set a custom fpgacapZero URL (a mirror),
+set it again under the new name, `submodule.third_party/fpgacapZero.url`.
 
 The Verilog builds generate the axidmaZero ABI header into
 `build/axidmazero_gen/` before Vivado runs (Python 3.11 or newer, for
