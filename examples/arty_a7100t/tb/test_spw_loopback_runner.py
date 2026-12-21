@@ -38,7 +38,7 @@ RTL = [
     "examples/arty_a7100t/rtl/spw_loopback_axi.v",
 ]
 
-FCAPZ = ROOT / "examples" / "arty_a7100t" / "fpgacapZero"
+FCAPZ = ROOT / "third_party" / "fpgacapZero"
 FCAPZ_XILINX7_RTL = (
     "reset_sync", "dpram", "trig_compare", "fcapz_ela", "fcapz_core_manager",
     "fcapz_debug_multi_core", "fcapz_hub_reset", "fcapz_debug_multi",

@@ -103,7 +103,7 @@ The loopback engine and the host scripts are shared with the Arty example
 Verilog, [`../arty_a7100t/rtl/spw_loopback_axi.vhd`](../arty_a7100t/rtl/spw_loopback_axi.vhd)
 for VHDL; see the Arty [Host DMA](../arty_a7100t/README.md#host-dma-verilog-builds)
 section), and so are the fpgacapZero and axidmaZero submodules, needed for the
-Libero build: `git submodule update --init examples/arty_a7100t/fpgacapZero
+Libero build: `git submodule update --init third_party/fpgacapZero
 third_party/axidmaZero` (axidmaZero for the Verilog build only). Synplify
 finds the axidmaZero headers through an include path that `build_mpfs.tcl`
 sets.
@@ -240,7 +240,7 @@ D2XX driver; no OpenOCD). On Windows that is the driver Microchip installs for
 the FlashPro5, so fcapz and Libero share the programmer one at a time. The
 checks are the Arty example's, run unchanged. Install the host from the
 submodule so it matches the debug-core RTL in the build:
-`python -m pip install ./examples/arty_a7100t/fpgacapZero`.
+`python -m pip install ./third_party/fpgacapZero`.
 
 `host_loopback_test.py` programs the board first on every run (`--hdl`
 selects the build, `--no-program` skips it), so each check starts from a

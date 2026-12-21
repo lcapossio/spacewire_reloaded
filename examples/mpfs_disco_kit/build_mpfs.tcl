@@ -28,7 +28,7 @@ set outdir [file normalize $outdir]
 
 set here    "$repo/examples/mpfs_disco_kit"
 set engine  "$repo/examples/arty_a7100t/rtl"
-set fcapz   "$repo/examples/arty_a7100t/fpgacapZero/rtl"
+set fcapz   "$repo/third_party/fpgacapZero/rtl"
 # axidmaZero Lite DMA (submodule; Verilog build) and its generated headers
 # (build.py runs scripts/axidmazero_gen.py first).
 set dmaz     "$repo/third_party/axidmaZero/rtl"
@@ -96,7 +96,7 @@ if {$hdl eq "verilog"} {
 }
 
 # Vendor wrapper: fcapz JTAG debug cores on the PolarFire UJTAG (Verilog, both
-# builds), from the fpgacapZero submodule shared with the Arty example.
+# builds), from the fpgacapZero submodule.
 foreach f {
     fcapz_version.vh reset_sync.v dpram.v trig_compare.v
     fcapz_ela.v fcapz_eio.v fcapz_core_manager.v fcapz_debug_multi_core.v

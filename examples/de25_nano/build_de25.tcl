@@ -98,10 +98,10 @@ if {$hdl eq "verilog"} {
 set_global_assignment -name VERILOG_FILE [file join $here rtl intel de25_reset_release.v]
 
 # Vendor wrapper: fpgacapZero JTAG debug cores (Intel sld_virtual_jtag), from
-# the fpgacapZero submodule shared with the Arty example (Verilog, both builds).
-set fcapz [file join $repo examples arty_a7100t fpgacapZero rtl]
+# the fpgacapZero submodule (Verilog, both builds).
+set fcapz [file join $repo third_party fpgacapZero rtl]
 if {![file exists [file join $fcapz fcapz_ela_intel.v]]} {
-    puts "BUILD_DE25_FAILED fpgacapZero submodule missing: git submodule update --init examples/arty_a7100t/fpgacapZero"
+    puts "BUILD_DE25_FAILED fpgacapZero submodule missing: git submodule update --init third_party/fpgacapZero"
     project_close
     exit 1
 }

@@ -43,8 +43,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import axidmazero_gen  # noqa: E402  (the Verilog build's DMA headers)
 TCL = HERE / "build_mpfs.tcl"
 PROGRAM_TCL = HERE / "program_mpfs.tcl"
-# fpgacapZero (JTAG debug cores) is the submodule shared with the Arty example.
-FCAPZ_RTL = ROOT / "examples" / "arty_a7100t" / "fpgacapZero" / "rtl"
+# fpgacapZero (JTAG debug cores), the submodule all three examples use.
+FCAPZ_RTL = ROOT / "third_party" / "fpgacapZero" / "rtl"
 PROJECT = "spw_mpfs_disco_kit_top"
 LIBERO = "libero.exe" if sys.platform == "win32" else "libero"
 
@@ -161,7 +161,7 @@ def main() -> int:
                    if not p.is_file()]
         if not (FCAPZ_RTL / "fcapz_debug_multi.v").is_file():
             missing.append("(fpgacapZero submodule: git submodule update --init "
-                           "examples/arty_a7100t/fpgacapZero)")
+                           "third_party/fpgacapZero)")
         if args.hdl == "verilog":
             missing += [str(p) for p in axidmazero_gen.lite_sources() if not p.is_file()]
         if missing:

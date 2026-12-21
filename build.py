@@ -164,14 +164,14 @@ def cmd_test(args: argparse.Namespace) -> None:
 def cmd_vivado(args: argparse.Namespace) -> None:
     """Build an FPGA bitstream via the Arty A7-100T example flow."""
     example_build = ROOT / "examples" / "arty_a7100t" / "build.py"
-    submodule = ROOT / "examples" / "arty_a7100t" / "fpgacapZero" / "rtl"
+    submodule = ROOT / "third_party" / "fpgacapZero" / "rtl"
     if args.dry_run:
         missing = []
         if shutil.which(args.vivado or "vivado") is None:
             missing.append(f"vivado (looked for {args.vivado or 'vivado'} on PATH)")
         if not submodule.is_dir():
             missing.append("fpgacapZero submodule (git submodule update --init "
-                           "examples/arty_a7100t/fpgacapZero)")
+                           "third_party/fpgacapZero)")
         if args.hdl == "verilog":
             dma = ROOT / "third_party" / "axidmaZero"
             if not (dma / "scripts" / "gen_abi.py").is_file():

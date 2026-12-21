@@ -11,7 +11,7 @@
 set part        xc7a100tcsg324-1
 set example_dir [file normalize [file dirname [info script]]]
 set root        [file normalize $example_dir/../..]
-set fcapz       $example_dir/fpgacapZero
+set fcapz       $root/third_party/fpgacapZero
 set spw         $root/rtl/vhdl
 
 set_param project.enableUnifiedSimulation 0

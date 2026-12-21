@@ -1,5 +1,5 @@
-[submodule "examples/arty_a7100t/fpgacapZero"]
-	path = examples/arty_a7100t/fpgacapZero
+[submodule "third_party/fpgacapZero"]
+	path = third_party/fpgacapZero
 	url = https://github.com/lcapossio/fpgacapZero
 [submodule "third_party/cocotbext-axi"]
 	path = third_party/cocotbext-axi
